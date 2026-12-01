@@ -1,0 +1,83 @@
+{
+  "format" : "TrigIT Set",
+  "set" : {
+    "destinations" : [
+      {
+        "host" : "127.0.0.1",
+        "id" : "12129365504272187039",
+        "name" : "Resolume",
+        "port" : 7000
+      },
+      {
+        "host" : "127.0.0.1",
+        "id" : "13879667436402352210",
+        "name" : "Destination 2",
+        "port" : 7000
+      }
+    ],
+    "id" : "1966632200806388142",
+    "name" : "Example Set",
+    "songs" : [
+      {
+        "end" : "01:04:00:00",
+        "id" : "354044984930141469",
+        "name" : "Intro",
+        "start" : "01:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "12129365504272187039",
+            "id" : "18189329382613075148",
+            "osc" : {
+              "address" : "/composition/columns/1/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          },
+          {
+            "destination" : "12129365504272187039",
+            "id" : "5638864919323069559",
+            "osc" : {
+              "address" : "/",
+              "arguments" : [
+
+              ]
+            },
+            "type" : "osc"
+          },
+          {
+            "destination" : "13879667436402352210",
+            "id" : "13381520813059322117",
+            "osc" : {
+              "address" : "/",
+              "arguments" : [
+
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "02:01:30:00",
+        "id" : "5907020300049638154",
+        "name" : "DJ Pull-up",
+        "start" : "02:00:00:00",
+        "startActions" : [
+
+        ],
+        "stopActions" : [
+
+        ]
+      }
+    ],
+    "stopTime" : 2
+  },
+  "version" : 1
+}

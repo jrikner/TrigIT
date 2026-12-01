@@ -1,0 +1,133 @@
+{
+  "format" : "TrigIT Set",
+  "set" : {
+    "destinations" : [
+      {
+        "dmxHost" : "127.0.0.1",
+        "dmxInterface" : null,
+        "dmxOutput" : "sACNMulticast",
+        "dmxRefreshRate" : 30,
+        "dmxSourceName" : "TrigIT",
+        "host" : "127.0.0.1",
+        "id" : "14487439356863289055",
+        "name" : "Resolume",
+        "port" : 7000,
+        "replyPort" : 7001,
+        "sacnPriority" : 100,
+        "usesDMX" : false,
+        "usesMIDI" : false,
+        "usesOSC" : true
+      },
+      {
+        "dmxHost" : "",
+        "dmxInterface" : null,
+        "dmxOutput" : "sACNMulticast",
+        "dmxRefreshRate" : 30,
+        "dmxSourceName" : "TrigIT",
+        "host" : "127.0.0.1",
+        "id" : "16883833203779562640",
+        "name" : "Destination 3",
+        "port" : 7000,
+        "sacnPriority" : 100,
+        "usesDMX" : false,
+        "usesMIDI" : false,
+        "usesOSC" : true
+      }
+    ],
+    "id" : "14990298466215559970",
+    "name" : "Example Set",
+    "songs" : [
+      {
+        "end" : "02:04:07:17",
+        "id" : "16085941172350917724",
+        "name" : "Intro",
+        "start" : "02:04:04:24",
+        "startActions" : [
+          {
+            "destination" : "14487439356863289055",
+            "id" : "12760437747888916321",
+            "osc" : {
+              "address" : "/composition/columns/1/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          },
+          {
+            "destination" : "14487439356863289055",
+            "id" : "10993089868927490892",
+            "osc" : {
+              "address" : "/composition/layers/4/clips/3/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "02:01:30:00",
+        "id" : "553818809480222212",
+        "name" : "DJ Pull-up",
+        "start" : "02:00:00:00",
+        "startActions" : [
+
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "03:05:00:00",
+        "id" : "6544846441932541019",
+        "name" : "Song 3",
+        "start" : "03:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "14487439356863289055",
+            "id" : "4031584902398030562",
+            "osc" : {
+              "address" : "/",
+              "arguments" : [
+
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "id" : "9763416018975152598",
+        "name" : "midi",
+        "startActions" : [
+
+        ],
+        "startNote" : {
+          "channel" : 0,
+          "note" : 22
+        },
+        "stopActions" : [
+
+        ],
+        "stopNote" : {
+          "channel" : 0,
+          "note" : 23
+        }
+      }
+    ],
+    "stopTime" : 2
+  },
+  "version" : 1
+}

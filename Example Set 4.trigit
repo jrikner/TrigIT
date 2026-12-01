@@ -1,0 +1,55 @@
+{
+  "format" : "TrigIT Set",
+  "set" : {
+    "destinations" : [
+      {
+        "host" : "127.0.0.1",
+        "id" : "15382139175700671375",
+        "name" : "Resolume",
+        "port" : 7000
+      }
+    ],
+    "id" : "2092563598723003848",
+    "name" : "Example Set",
+    "songs" : [
+      {
+        "end" : "01:04:00:00",
+        "id" : "4295469872086318407",
+        "name" : "Intro",
+        "start" : "01:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "15382139175700671375",
+            "id" : "6945532168466513027",
+            "osc" : {
+              "address" : "/composition/columns/1/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "02:01:30:00",
+        "id" : "2578200309821243309",
+        "name" : "DJ Pull-up",
+        "start" : "02:00:00:00",
+        "startActions" : [
+
+        ],
+        "stopActions" : [
+
+        ]
+      }
+    ],
+    "stopTime" : 2
+  },
+  "version" : 1
+}

@@ -1,0 +1,51 @@
+{
+  "format" : "TrigIT Set",
+  "set" : {
+    "destinations" : [
+      {
+        "dmxHost" : "2.255.255.255",
+        "dmxInterface" : null,
+        "dmxRefreshRate" : 30,
+        "dmxSourceName" : "TrigIT",
+        "host" : "127.0.0.1",
+        "id" : "5542039283954554991",
+        "name" : "Resolume",
+        "port" : 7000,
+        "sacnPriority" : 100,
+        "usesDMX" : false,
+        "usesMIDI" : false,
+        "usesOSC" : true
+      }
+    ],
+    "id" : "4708793818872663383",
+    "name" : "test",
+    "songs" : [
+      {
+        "end" : "01:05:00:00",
+        "id" : "4817261317255058668",
+        "name" : "Paper planes",
+        "start" : "01:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "5542039283954554991",
+            "id" : "6382043451962781958",
+            "osc" : {
+              "address" : "/composition/layers/1/clips/1/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      }
+    ],
+    "stopTime" : 2
+  },
+  "version" : 1
+}

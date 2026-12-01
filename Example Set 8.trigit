@@ -1,0 +1,98 @@
+{
+  "format" : "TrigIT Set",
+  "set" : {
+    "destinations" : [
+      {
+        "dmxHost" : "2.255.255.255",
+        "dmxInterface" : null,
+        "dmxOutput" : "artNet",
+        "dmxRefreshRate" : 30,
+        "dmxSourceName" : "TrigIT",
+        "host" : "127.0.0.1",
+        "id" : "16261714315439960508",
+        "name" : "Resolume",
+        "port" : 7000,
+        "sacnPriority" : 100,
+        "usesDMX" : false,
+        "usesMIDI" : false,
+        "usesOSC" : true
+      }
+    ],
+    "id" : "15553416983422006653",
+    "name" : "Example Set",
+    "songs" : [
+      {
+        "end" : "01:04:00:00",
+        "id" : "6006637925442686741",
+        "name" : "Intro",
+        "start" : "01:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "16261714315439960508",
+            "id" : "6969708164067472850",
+            "osc" : {
+              "address" : "/composition/columns/1/connect",
+              "arguments" : [
+                {
+                  "int" : 1
+                }
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "02:01:30:00",
+        "id" : "11531676825383362790",
+        "name" : "DJ Pull-up",
+        "start" : "02:00:00:00",
+        "startActions" : [
+
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "03:05:00:00",
+        "id" : "5618796709474493849",
+        "name" : "djkd",
+        "start" : "03:00:00:00",
+        "startActions" : [
+          {
+            "destination" : "16261714315439960508",
+            "id" : "8639424044480455993",
+            "osc" : {
+              "address" : "/",
+              "arguments" : [
+
+              ]
+            },
+            "type" : "osc"
+          }
+        ],
+        "stopActions" : [
+
+        ]
+      },
+      {
+        "end" : "04:05:00:00",
+        "id" : "4913991146113728627",
+        "name" : "jjjj",
+        "start" : "04:00:00:00",
+        "startActions" : [
+
+        ],
+        "stopActions" : [
+
+        ]
+      }
+    ],
+    "stopTime" : 2
+  },
+  "version" : 1
+}
