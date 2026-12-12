@@ -20,11 +20,15 @@ final class UDPSender {
     enum SendError: LocalizedError {
         case interfaceUnavailable(String)
         case invalidPort
+        case invalidHost(String)
+        case connectionFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .interfaceUnavailable(let name): return "network interface \(name) is not available"
             case .invalidPort: return "port 0 is not valid"
+            case .invalidHost(let host): return "\"\(host)\" is not a valid host"
+            case .connectionFailed(let reason): return reason
             }
         }
     }
@@ -61,17 +65,28 @@ final class UDPSender {
         connections.values.forEach { $0.cancel() }
     }
 
+    /// Pending datagrams waiting for a brand-new connection to become ready.
+    private var pending: [ConnectionKey: [(Data, (Error?) -> Void)]] = [:]
+
     /// Sends `bytes` as one datagram. `completion` runs on the main queue with
-    /// nil on success.
+    /// nil on success. A new connection waits until it is ready so the first
+    /// send is not raced against setup.
     func send(_ bytes: [UInt8], to destination: Destination, completion: @escaping (Error?) -> Void) {
         let finish: (Error?) -> Void = { error in DispatchQueue.main.async { completion(error) } }
         queue.async { [self] in
             guard destination.port != 0 else { return finish(SendError.invalidPort) }
-            let key = ConnectionKey(host: destination.host, port: destination.port, interface: destination.networkInterface)
+            let host = destination.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Destination.isValidHost(host) else { return finish(SendError.invalidHost(destination.host)) }
+            let key = ConnectionKey(host: host, port: destination.port, interface: destination.networkInterface)
             guard let connection = connection(for: key) else {
                 return finish(SendError.interfaceUnavailable(destination.networkInterface ?? "?"))
             }
-            connection.send(content: Data(bytes), completion: .contentProcessed { error in finish(error) })
+            let data = Data(bytes)
+            if connection.state == .ready {
+                connection.send(content: data, completion: .contentProcessed { error in finish(error) })
+            } else {
+                pending[key, default: []].append((data, finish))
+            }
         }
     }
 
@@ -90,12 +105,25 @@ final class UDPSender {
             using: parameters
         )
         connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .failed, .cancelled:
-                // Drop it so the next send builds a fresh connection.
-                self?.queue.async { self?.connections[key] = nil }
-            default:
-                break
+            guard let self else { return }
+            self.queue.async {
+                switch state {
+                case .ready:
+                    let waiting = self.pending.removeValue(forKey: key) ?? []
+                    for (data, finish) in waiting {
+                        connection.send(content: data, completion: .contentProcessed { error in finish(error) })
+                    }
+                case .failed(let error):
+                    let waiting = self.pending.removeValue(forKey: key) ?? []
+                    for (_, finish) in waiting { finish(SendError.connectionFailed(error.localizedDescription)) }
+                    self.connections[key] = nil
+                case .cancelled:
+                    let waiting = self.pending.removeValue(forKey: key) ?? []
+                    for (_, finish) in waiting { finish(SendError.connectionFailed("connection cancelled")) }
+                    self.connections[key] = nil
+                default:
+                    break
+                }
             }
         }
         connection.start(queue: queue)

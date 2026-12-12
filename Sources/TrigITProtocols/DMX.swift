@@ -176,4 +176,9 @@ public struct DMXPulseMixer<Universe: Hashable & Sendable>: Sendable {
     public func nextEnd(after time: Double) -> Double? {
         running.values.joined().map(\.until).filter { $0 > time }.min()
     }
+
+    /// Whether any pulse in `universe` is still holding a value at `time`.
+    public func hasActivePulses(_ universe: Universe, at time: Double) -> Bool {
+        running[universe]?.contains { $0.until > time } ?? false
+    }
 }

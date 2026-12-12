@@ -132,6 +132,14 @@ final class DMXPulseMixerTests: XCTestCase {
         XCTAssertNil(mixer.nextEnd(after: 0.5))
     }
 
+    func testHasActivePulsesUntilTheRelease() {
+        var mixer = DMXPulseMixer<Int>()
+        XCTAssertFalse(mixer.hasActivePulses(1, at: 0))
+        mixer.start(DMXPulse(universe: 1, channel: 1, value: 255, duration: 0.5), in: 1, at: 0)
+        XCTAssertTrue(mixer.hasActivePulses(1, at: 0.1))
+        XCTAssertFalse(mixer.hasActivePulses(1, at: 0.5))
+    }
+
     func testPulseValuesAreClamped() {
         XCTAssertEqual(DMXPulse(universe: 0, channel: 0).channel, 1)
         XCTAssertEqual(DMXPulse(universe: 0, channel: 600).channel, 512)

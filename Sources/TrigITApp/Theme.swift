@@ -62,7 +62,7 @@ enum EditSection: String, CaseIterable, Identifiable {
         switch self {
         case .songs: return "list.bullet"
         case .destinations: return "dot.radiowaves.left.and.right"
-        case .timecode: return "clock"
+        case .timecode: return "timer"
         case .fireLog: return "doc.text"
         }
     }

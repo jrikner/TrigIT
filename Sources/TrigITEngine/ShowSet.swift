@@ -202,6 +202,13 @@ public struct Destination: Identifiable, Hashable, Sendable {
 
     /// The DMX protocol, if DMX is on.
     public var activeDMXOutput: DMXOutput? { usesDMX ? dmxOutput : nil }
+
+    /// Whether `host` is a usable OSC or DMX address (non-empty, no spaces).
+    public static func isValidHost(_ host: String) -> Bool {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return false }
+        return trimmed.allSatisfy { $0.isLetter || $0.isNumber || ".-:_".contains($0) }
+    }
 }
 
 /// One way of reaching a Destination.
@@ -344,6 +351,18 @@ public struct ShowSet: Hashable, Sendable {
     /// Whether any Song has an Action sending to the Destination.
     public func isInUse(_ id: DestinationID) -> Bool {
         songs.contains { song in (song.startActions + song.stopActions).contains { $0.destinationID == id } }
+    }
+
+    /// Overlapping span pairs in list order (hand-edited Sets can still have them).
+    public func overlappingSongPairs() -> [(Song, Song)] {
+        var pairs: [(Song, Song)] = []
+        for index in songs.indices {
+            let song = songs[index]
+            for other in songs.suffix(from: index + 1) where song.overlaps(other) {
+                pairs.append((song, other))
+            }
+        }
+        return pairs
     }
 }
 

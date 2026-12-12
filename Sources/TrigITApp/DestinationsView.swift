@@ -133,7 +133,7 @@ struct DestinationDetail: View {
                 section("Network (OSC)", .osc) {
                     GroupedBox {
                         FormRow(label: "Address") {
-                            TextField("IP address", text: binding(\.host))
+                            HostField(destination: destination, keyPath: \.host, placeholder: "IP address")
                                 .textFieldStyle(.roundedBorder)
                                 .font(TrigType.body.monospacedDigit())
                                 .frame(width: 220)
@@ -170,7 +170,8 @@ struct DestinationDetail: View {
                         if output != .sACNMulticast {
                             RowDivider()
                             FormRow(label: "Address") {
-                                TextField(output == .artNet ? "IP or broadcast address" : "IP address", text: binding(\.dmxHost))
+                                HostField(destination: destination, keyPath: \.dmxHost,
+                                          placeholder: output == .artNet ? "IP or broadcast address" : "IP address")
                                     .textFieldStyle(.roundedBorder)
                                     .font(TrigType.body.monospacedDigit())
                                     .frame(width: 220)
@@ -293,6 +294,44 @@ struct DestinationDetail: View {
 
 extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+/// An IP address or host name, shown red while invalid and only applied when valid.
+struct HostField: View {
+    @EnvironmentObject private var model: ShowModel
+    let destination: Destination
+    let keyPath: WritableKeyPath<Destination, String>
+    let placeholder: String
+    @State private var text: String
+
+    init(destination: Destination, keyPath: WritableKeyPath<Destination, String>, placeholder: String) {
+        self.destination = destination
+        self.keyPath = keyPath
+        self.placeholder = placeholder
+        _text = State(initialValue: destination[keyPath: keyPath])
+    }
+
+    private var isValid: Bool { Destination.isValidHost(text) }
+
+    var body: some View {
+        TextField(placeholder, text: Binding(
+            get: { text },
+            set: { newText in
+                text = newText
+                guard Destination.isValidHost(newText) else { return }
+                var edited = destination
+                edited[keyPath: keyPath] = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                model.update(edited)
+            }
+        ))
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(TrigType.body.monospacedDigit())
+        .frame(width: 220)
+        .foregroundColor(isValid ? .primary : StateColor.alert)
+        .help("IPv4 address or host name. Empty or spaces are not valid.")
+        .onChange(of: destination[keyPath: keyPath]) { text = $0 }
+    }
 }
 
 /// The port, kept as typed text so a half-typed or invalid value can show red

@@ -37,7 +37,8 @@ final class ShowModel: ObservableObject {
     /// One line in the fire log.
     struct LogEntry: Identifiable {
         enum Kind: String, CaseIterable {
-            case fired = "Fired", sent = "Sent", failed = "Failed", dropout = "Dropout", stop = "Stop"
+            case fired = "Fired", sent = "Sent", failed = "Failed", dropout = "Dropout"
+            case ended = "Ended", stop = "Stop", jump = "Jump"
             case failover = "Failover", armed = "Armed", disarmed = "Disarmed", info = "Info", problem = "Problem"
         }
         let id = UUID()
@@ -95,7 +96,10 @@ final class ShowModel: ObservableObject {
     /// Whether timecode is arriving from the live source right now.
     var isReceiving: Bool { healthySources.contains(liveSource) }
     /// While locked the Set is read-only; arming and the Simulator still work.
-    @Published private(set) var isShowLocked = false
+    /// Remembered across a crash relaunch so a locked show stays locked.
+    @Published private(set) var isShowLocked = false {
+        didSet { UserDefaults.standard.set(isShowLocked, forKey: Self.showLockedKey) }
+    }
     /// The last Song edit refused because it would overlap other Songs.
     @Published private(set) var refusedEdit: RefusedEdit?
     /// Each Action's last send, and each Destination's.
@@ -174,8 +178,11 @@ final class ShowModel: ObservableObject {
     /// Armed. Never remembered across launches, and cleared on disarming.
     private var simulatorAllowedWhileArmed = false
     private static let sourcesKey = "TrigIT.sources"
+    private static let showLockedKey = "TrigIT.showLocked"
 
     private static let maxLogEntries = 500
+    /// Avoid spamming the Fire Log when the daily show log can't be written.
+    private var showLogWriteFailed = false
 
     init() {
         let set = ShowSet()
@@ -193,6 +200,9 @@ final class ShowModel: ObservableObject {
             guard let self else { return }
             self.midiOutputs = self.midiOutput.outputs()
         }
+        midiOutput.onNoteOffError = { [weak self] message in
+            self?.record("MIDI Note Off failed: \(message)", isError: true)
+        }
         midiOutputs = midiOutput.outputs()
         dmxStreamer.onError = { [weak self] message in self?.record(message, isError: true) }
         ltcInput.onLevel = { [weak self] level in self?.ltcLevel = level }
@@ -202,7 +212,16 @@ final class ShowModel: ObservableObject {
         restoreSources()
         // Relaunched after a crash, maybe mid-show: follow the show straight away.
         // A normal launch starts disarmed, so nothing fires before you arm.
-        if openLastDocument() { setArmed(true) }
+        if openLastDocument() {
+            setArmed(true)
+            if UserDefaults.standard.bool(forKey: Self.showLockedKey) {
+                isShowLocked = true
+                mode = .show
+            }
+        } else {
+            // Welcome screen: never inherit a Show Lock from a previous crash.
+            UserDefaults.standard.set(false, forKey: Self.showLockedKey)
+        }
         startClock()
         startDestinationChecks()
     }
@@ -248,6 +267,11 @@ final class ShowModel: ObservableObject {
         record(locked ? "Show Lock on: the Set is read-only" : "Show Lock off")
     }
 
+    /// Clears Show Lock on a normal quit so the next clean launch is editable.
+    static func clearShowLockForCleanQuit() {
+        UserDefaults.standard.set(false, forKey: showLockedKey)
+    }
+
     // MARK: Mode
 
     /// Show Lock keeps TrigIT in Show mode.
@@ -283,7 +307,7 @@ final class ShowModel: ObservableObject {
 
     /// After any change to the Set: the engine follows it and it is saved.
     func setDidChange() {
-        engine.updateSet(set)
+        apply(engine.updateSet(set))
         canUndo = history.canUndo
         canRedo = history.canRedo
         scheduleSave()
@@ -293,9 +317,24 @@ final class ShowModel: ObservableObject {
     func replaceSet(_ newSet: ShowSet) {
         set = newSet
         refusedEdit = nil
-        engine.updateSet(newSet)
+        apply(engine.updateSet(newSet))
         canUndo = history.canUndo
         canRedo = history.canRedo
+        warnAboutSetProblems(newSet)
+    }
+
+    /// Logs problems a hand-edited Set can carry that the editor would block.
+    private func warnAboutSetProblems(_ set: ShowSet) {
+        let overlaps = set.overlappingSongPairs()
+        if !overlaps.isEmpty {
+            let names = overlaps.map { "\"\($0.0.name)\" / \"\($0.1.name)\"" }.joined(separator: ", ")
+            record("This Set has overlapping Songs (\(names)); the first in the list wins", isError: true)
+        }
+        let inverted = set.songs.filter { $0.hasSpan && $0.end < $0.start }
+        if !inverted.isEmpty {
+            let names = inverted.map { "\"\($0.name)\"" }.joined(separator: ", ")
+            record("Song(s) with end before start never fire: \(names)", isError: true)
+        }
     }
 
     func record(_ text: String, isError: Bool = false) {
@@ -311,7 +350,12 @@ final class ShowModel: ObservableObject {
     /// Adds a Song in the next free hour; returns its ID, or nil if refused.
     @discardableResult
     func addSong() -> SongID? {
-        let start = nextFreeHour()
+        guard let start = nextFreeHour() else {
+            refusedEdit = RefusedEdit(songID: SongID(), conflicts: [],
+                                      message: "No free five-minute span left today; free an hour or set times by hand")
+            record(refusedEdit!.message, isError: true)
+            return nil
+        }
         let song = Song(
             name: "Song \(set.songs.count + 1)",
             start: start,
@@ -401,7 +445,7 @@ final class ShowModel: ObservableObject {
 
         var message: Action.Message {
             switch self {
-            case .osc: return .osc(OSCMessage(address: "/"))
+            case .osc: return .osc(OSCMessage(address: "/composition/columns/1/connect", arguments: [.int(1)]))
             case .midiNote: return .midiNote(MIDINote(channel: 0, note: 60))
             case .msc: return .msc(MSCCommand(command: .go, cue: "1"))
             case .dmxPulse: return .dmxPulse(DMXPulse(universe: 1, channel: 1))
@@ -817,7 +861,7 @@ final class ShowModel: ObservableObject {
             case .manual: how = "Fire stop by hand"
             }
             let sends = cause != .manual && !isArmed && !(song(id)?.stopActions.isEmpty ?? true) ? ", disarmed, nothing sent" : ""
-            record("\(name) ended (\(how)\(sends))", kind: .stop)
+            record("\(name) ended (\(how)\(sends))", kind: .ended)
         case .stopped:
             // Lost or stopped timecode keeps the played history; only disarming clears it.
             record("Timecode stopped", kind: .stop)
@@ -831,8 +875,8 @@ final class ShowModel: ObservableObject {
             isArmed = armed
             record(armed ? "Armed" : "Disarmed", kind: armed ? .armed : .disarmed)
             if armed { markCurrentVersionUsedInShow() }
-        case .jumped:
-            break
+        case .jumped(let from, let to):
+            record("Jump \(from) → \(to)", kind: .jump)
         case .sourceHealthChanged(let role, let healthy):
             if healthy { healthySources.insert(role) } else { healthySources.remove(role) }
         case .liveSourceChanged(let role):
@@ -943,6 +987,9 @@ final class ShowModel: ObservableObject {
         switch message {
         case .osc(let message):
             guard message.hasValidAddress else { return finish("invalid OSC address") }
+            guard Destination.isValidHost(destination.host) else {
+                return finish("\"\(destination.host)\" is not a valid host")
+            }
             sender.send(message.encoded(), to: destination) { error in finish(error?.localizedDescription) }
         case .midiNote(let note):
             sendMIDI(to: destination, finish) { try midiOutput.play(note, on: $0) }
@@ -990,15 +1037,24 @@ final class ShowModel: ObservableObject {
     }
 
     /// The Show screen's status bar line about the last firing, and whether
-    /// any Action failed (nil: disarmed, nothing was sent).
+    /// any Action failed (nil: disarmed, nothing was sent). Pending OSC
+    /// completions are not counted as success.
     var lastFiringSummary: (text: String, failed: Bool?)? {
         guard let firing = lastFiring, let name = song(firing.songID)?.name else { return nil }
         let total = firing.actionIDs.count
         guard firing.sent else { return ("\(name) fired, disarmed, nothing sent", nil) }
-        let failed = firing.actionIDs.filter { id in
-            guard let result = sendResults[id], result.date >= firing.date else { return false }
-            return !result.ok
-        }.count
+        if total == 0 { return ("\(name) fired", false) }
+        let settled = firing.actionIDs.compactMap { id -> Bool? in
+            guard let result = sendResults[id], result.date >= firing.date else { return nil }
+            return result.ok
+        }
+        let failed = settled.filter { !$0 }.count
+        if settled.count < total {
+            if failed > 0 {
+                return ("\(name): \(failed) of \(total) Actions failed", true)
+            }
+            return ("\(name) sending \(settled.count) of \(total)…", false)
+        }
         if failed > 0 { return ("\(name): \(failed) of \(total) Actions failed", true) }
         return ("\(name) fired \(total) of \(total) Action\(total == 1 ? "" : "s")", false)
     }
@@ -1045,12 +1101,36 @@ final class ShowModel: ObservableObject {
             showLog.removeOldFiles(now: entry.date)
         }
         let line = [entry.timecode?.description ?? "--:--:--:--", entry.isError ? "!" : " ", entry.kind.rawValue, entry.text].joined(separator: "  ")
-        try? showLog.append(line, at: entry.date)
+        do {
+            try showLog.append(line, at: entry.date)
+            showLogWriteFailed = false
+        } catch {
+            if !showLogWriteFailed {
+                showLogWriteFailed = true
+                let message = "Couldn't write the show log: \(error.localizedDescription)"
+                let fallback = LogEntry(timecode: entry.timecode, text: message, kind: .problem)
+                log.insert(fallback, at: 0)
+                if log.count > Self.maxLogEntries { log.removeLast() }
+            }
+        }
     }
 
-    private func nextFreeHour() -> Timecode {
-        let lastHour = set.songs.filter(\.hasSpan).map(\.end.hours).max() ?? 0
-        return Timecode(hours: min(lastHour + 1, 23), minutes: 0, seconds: 0, frames: 0)!
+    /// The start of a free five-minute span on a whole hour, or nil if none fit.
+    private func nextFreeHour() -> Timecode? {
+        let candidate = Song(
+            name: "probe",
+            start: .zero,
+            end: Timecode(hours: 0, minutes: 5, seconds: 0, frames: 0)!
+        )
+        for hour in 0...23 {
+            guard let start = Timecode(hours: hour, minutes: 0, seconds: 0, frames: 0),
+                  let end = Timecode(hours: hour, minutes: 5, seconds: 0, frames: 0) else { continue }
+            var probe = candidate
+            probe.start = start
+            probe.end = end
+            if set.songsOverlapping(probe).isEmpty { return start }
+        }
+        return nil
     }
 
     /// The Set created on first launch, to try things with straight away.

@@ -182,9 +182,31 @@ public struct ShowEngine: Sendable {
     }
 
     /// Replaces the Set. Nothing fires here; the next reading applies the new
-    /// Songs with the normal rules.
-    public mutating func updateSet(_ newSet: ShowSet) {
+    /// Songs with the normal rules. If the current Song was deleted, or a
+    /// timecode-only Song's span no longer contains the Playhead, the current
+    /// Song is cleared so the Show screen stays consistent.
+    @discardableResult
+    public mutating func updateSet(_ newSet: ShowSet) -> [EngineEvent] {
         set = newSet
+        var events: [EngineEvent] = []
+        if let id = timecodeSongID, !newSet.songs.contains(where: { $0.id == id }) {
+            timecodeSongID = nil
+        }
+        if let playhead {
+            timecodeSongID = newSet.song(at: playhead)?.id
+        }
+        if let current = currentSongID {
+            guard let song = newSet.songs.first(where: { $0.id == current }) else {
+                currentSongID = nil
+                events.append(.currentSongChanged(nil))
+                return events
+            }
+            if song.hasSpan, song.startNote == nil, let playhead, !song.contains(playhead) {
+                currentSongID = nil
+                events.append(.currentSongChanged(nil))
+            }
+        }
+        return events
     }
 
     /// Feeds one timecode reading from the Primary or Backup Source and
@@ -370,10 +392,18 @@ public struct ShowEngine: Sendable {
         return [.fired(songID, .manual)] + sends(for: songID, \.startActions, reason: .manualFire, evenIfDisarmed: true)
     }
 
-    /// Sends a Song's Stop Actions by hand, even while disarmed.
-    public func fireStop(_ songID: SongID) -> [EngineEvent] {
+    /// Sends a Song's Stop Actions by hand, even while disarmed. If that Song
+    /// is current, it is cleared (like a Stop Note), so the Show screen does
+    /// not keep showing it as playing.
+    public mutating func fireStop(_ songID: SongID) -> [EngineEvent] {
         guard set.songs.contains(where: { $0.id == songID }) else { return [] }
-        return [.ended(songID, .manual)] + sends(for: songID, \.stopActions, reason: .manualStop, evenIfDisarmed: true)
+        var events: [EngineEvent] = [.ended(songID, .manual)]
+            + sends(for: songID, \.stopActions, reason: .manualStop, evenIfDisarmed: true)
+        if currentSongID == songID {
+            currentSongID = nil
+            events.append(.currentSongChanged(nil))
+        }
+        return events
     }
 
     private func end(_ songID: SongID, cause: EndingCause) -> [EngineEvent] {
@@ -394,9 +424,11 @@ public struct ShowEngine: Sendable {
     }
 
     /// A Jump is any landing far from where natural playback from the previous
-    /// reading would be by now.
+    /// reading would be by now. A frame-rate change alone is not a Jump: the
+    /// indices only compare when both readings share a rate.
     private func isJump(from previous: TimecodeReading, to reading: TimecodeReading) -> Bool {
-        let rate = reading.frameRate
+        guard previous.frameRate == reading.frameRate else { return false }
+        let rate = previous.frameRate
         let elapsed = max(0, reading.timestamp - previous.timestamp)
         let expected = Double(previous.timecode.frameIndex(at: rate)) + elapsed * rate.realFramesPerSecond
         let actual = Double(reading.timecode.frameIndex(at: rate))

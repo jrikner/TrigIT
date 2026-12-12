@@ -85,19 +85,19 @@ final class ArtNetTimecodeInput {
 
     deinit { stop() }
 
-    /// Runs on `queue`: reads every waiting datagram.
+    /// Runs on `queue`: reads every waiting datagram, each stamped with its
+    /// own arrival time so a burst of frames still shows real gaps.
     private func drain(_ fd: Int32) {
         var buffer = [UInt8](repeating: 0, count: 1_500)
-        var packets: [[UInt8]] = []
+        var packets: [([UInt8], Double)] = []
         while true {
             let count = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
             guard count > 0 else { break }
-            packets.append(Array(buffer.prefix(count)))
+            packets.append((Array(buffer.prefix(count)), ProcessInfo.processInfo.systemUptime))
         }
         guard !packets.isEmpty else { return }
-        let time = ProcessInfo.processInfo.systemUptime
         DispatchQueue.main.async { [weak self] in
-            for packet in packets { self?.onPacket?(packet, time) }
+            for (packet, time) in packets { self?.onPacket?(packet, time) }
         }
     }
 }

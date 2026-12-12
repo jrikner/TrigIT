@@ -101,6 +101,44 @@ final class ShowEngineTests: XCTestCase {
         XCTAssertEqual(timeline.fired, [late.id])
     }
 
+    func testDeletingTheCurrentSongClearsIt() {
+        timeline.play(from: "01:00:00:00", frames: 5)
+        XCTAssertEqual(timeline.engine.currentSongID, intro.id)
+        let events = timeline.engine.updateSet(ShowSet(songs: [anthem, outro]))
+        XCTAssertNil(timeline.engine.currentSongID)
+        XCTAssertTrue(events.contains(.currentSongChanged(nil)))
+    }
+
+    func testShrinkingTheCurrentSongOffThePlayheadClearsIt() {
+        timeline.play(from: "01:02:00:00", frames: 5)
+        XCTAssertEqual(timeline.engine.currentSongID, intro.id)
+        var shrunk = intro
+        shrunk.end = tc("01:01:00:00")
+        let events = timeline.engine.updateSet(ShowSet(songs: [shrunk, anthem, outro]))
+        XCTAssertNil(timeline.engine.currentSongID)
+        XCTAssertTrue(events.contains(.currentSongChanged(nil)))
+    }
+
+    func testFrameRateChangeIsNotAJump() {
+        var engine = ShowEngine(set: ShowSet(songs: [intro]))
+        let first = TimecodeReading(timecode: tc("01:00:00:00"), frameRate: .fps25, source: .simulator, timestamp: 1_000)
+        let second = TimecodeReading(timecode: tc("01:00:00:01"), frameRate: .fps30, source: .simulator,
+                                     timestamp: 1_000 + 1 / FrameRate.fps25.realFramesPerSecond)
+        _ = engine.handle(first)
+        let events = engine.handle(second)
+        XCTAssertFalse(events.contains { if case .jumped = $0 { return true } else { return false } })
+        XCTAssertTrue(events.contains(.frameRateChanged(.fps30)))
+    }
+
+    func testManualFireStopClearsTheCurrentSong() {
+        timeline.play(from: "01:00:00:00", frames: 5)
+        XCTAssertEqual(timeline.engine.currentSongID, intro.id)
+        timeline.clearEvents()
+        timeline.fireStop(intro.id)
+        XCTAssertNil(timeline.engine.currentSongID)
+        XCTAssertTrue(timeline.events.contains(.currentSongChanged(nil)))
+    }
+
     func testSimulatorDrivesTheEngine() {
         var simulator = Simulator(frameRate: .fps25)
         var engine = ShowEngine(set: ShowSet(songs: [intro]))

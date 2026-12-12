@@ -41,7 +41,7 @@ struct ShowScreenView: View {
 
     private var currentSong: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Current song").font(.system(size: 18)).foregroundColor(.secondary)
+            Text("Current Song").font(.system(size: 18)).foregroundColor(.secondary)
             Text(model.currentSong?.name ?? "No Song")
                 .font(TrigType.songHero)
                 .tracking(-0.8)

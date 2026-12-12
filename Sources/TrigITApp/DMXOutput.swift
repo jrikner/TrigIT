@@ -117,6 +117,8 @@ final class DMXStreamer {
     }
 
     /// Streams exactly the universes the Set uses on Destinations with a DMX output.
+    /// Universes with a pulse still running stay until that pulse ends, so a
+    /// deleted Action mid-pulse still releases the channel to 0.
     func update(for set: ShowSet) {
         var next: [UniverseKey: Destination] = [:]
         for (id, universes) in set.dmxUniversesInUse {
@@ -125,9 +127,19 @@ final class DMXStreamer {
                 next[UniverseKey(destination: id, universe: universe)] = destination
             }
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        for (key, destination) in streams where next[key] == nil {
+            if mixer.hasActivePulses(key, at: now) {
+                next[key] = destination
+            } else {
+                // One last zero frame so the receiver does not hold the old level.
+                send(key, at: now)
+            }
+        }
         streams = next
         failing.formIntersection(next.keys)
         lastSent = lastSent.filter { next[$0.key] != nil }
+        sequences = sequences.filter { next[$0.key] != nil }
     }
 
     /// Starts a pulse now. Throws if the Destination can't take it.
