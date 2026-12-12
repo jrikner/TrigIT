@@ -182,9 +182,32 @@ public struct ShowEngine: Sendable {
     }
 
     /// Replaces the Set. Nothing fires here; the next reading applies the new
-    /// Songs with the normal rules.
-    public mutating func updateSet(_ newSet: ShowSet) {
+    /// Songs with the normal rules. Stale current/timecode membership is
+    /// cleared when a Song is deleted or a timecode-only Song no longer
+    /// contains the Playhead, but a new Song covering the Playhead is not
+    /// marked entered here — that waits for the next reading.
+    @discardableResult
+    public mutating func updateSet(_ newSet: ShowSet) -> [EngineEvent] {
         set = newSet
+        var events: [EngineEvent] = []
+        if let id = timecodeSongID {
+            let stillHere = newSet.songs.first(where: { $0.id == id }).map { song in
+                playhead.map { song.contains($0) } ?? true
+            } ?? false
+            if !stillHere { timecodeSongID = nil }
+        }
+        if let current = currentSongID {
+            guard let song = newSet.songs.first(where: { $0.id == current }) else {
+                currentSongID = nil
+                events.append(.currentSongChanged(nil))
+                return events
+            }
+            if song.hasSpan, song.startNote == nil, let playhead, !song.contains(playhead) {
+                currentSongID = nil
+                events.append(.currentSongChanged(nil))
+            }
+        }
+        return events
     }
 
     /// Feeds one timecode reading from the Primary or Backup Source and
@@ -370,10 +393,18 @@ public struct ShowEngine: Sendable {
         return [.fired(songID, .manual)] + sends(for: songID, \.startActions, reason: .manualFire, evenIfDisarmed: true)
     }
 
-    /// Sends a Song's Stop Actions by hand, even while disarmed.
-    public func fireStop(_ songID: SongID) -> [EngineEvent] {
+    /// Sends a Song's Stop Actions by hand, even while disarmed. If that Song
+    /// is current, it is cleared (like a Stop Note), so the Show screen does
+    /// not keep showing it as playing.
+    public mutating func fireStop(_ songID: SongID) -> [EngineEvent] {
         guard set.songs.contains(where: { $0.id == songID }) else { return [] }
-        return [.ended(songID, .manual)] + sends(for: songID, \.stopActions, reason: .manualStop, evenIfDisarmed: true)
+        var events: [EngineEvent] = [.ended(songID, .manual)]
+            + sends(for: songID, \.stopActions, reason: .manualStop, evenIfDisarmed: true)
+        if currentSongID == songID {
+            currentSongID = nil
+            events.append(.currentSongChanged(nil))
+        }
+        return events
     }
 
     private func end(_ songID: SongID, cause: EndingCause) -> [EngineEvent] {
@@ -394,12 +425,18 @@ public struct ShowEngine: Sendable {
     }
 
     /// A Jump is any landing far from where natural playback from the previous
-    /// reading would be by now.
+    /// reading would be by now. Positions are compared in content seconds so a
+    /// frame-rate change alone is not a Jump, but a rate change plus a relocate
+    /// still is.
     private func isJump(from previous: TimecodeReading, to reading: TimecodeReading) -> Bool {
-        let rate = reading.frameRate
         let elapsed = max(0, reading.timestamp - previous.timestamp)
-        let expected = Double(previous.timecode.frameIndex(at: rate)) + elapsed * rate.realFramesPerSecond
-        let actual = Double(reading.timecode.frameIndex(at: rate))
-        return abs(actual - expected) > Self.jumpToleranceFrames
+        let previousSeconds = Double(previous.timecode.frameIndex(at: previous.frameRate))
+            / previous.frameRate.realFramesPerSecond
+        let expectedSeconds = previousSeconds + elapsed
+        let actualSeconds = Double(reading.timecode.frameIndex(at: reading.frameRate))
+            / reading.frameRate.realFramesPerSecond
+        let slowest = min(previous.frameRate.realFramesPerSecond, reading.frameRate.realFramesPerSecond)
+        let toleranceSeconds = Double(Self.jumpToleranceFrames) / slowest
+        return abs(actualSeconds - expectedSeconds) > toleranceSeconds
     }
 }

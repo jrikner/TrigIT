@@ -201,7 +201,7 @@ extension TimecodeSourceChoice {
         case .simulator: return "Simulator"
         case .ltc: return "LTC"
         case .mtc: return "MTC"
-        case .artNet: return "Art-Net"
+        case .artNet: return "Art-Net Timecode"
         }
     }
 }

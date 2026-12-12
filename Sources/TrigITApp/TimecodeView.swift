@@ -185,7 +185,7 @@ extension TimecodeSourceKind {
         switch self {
         case .ltc: return "LTC"
         case .mtc: return "MTC"
-        case .artNet: return "Art-Net"
+        case .artNet: return "Art-Net Timecode"
         case .simulator: return "Simulator"
         }
     }
@@ -220,12 +220,13 @@ struct FireLogView: View {
     @State private var sortOrder = [KeyPathComparator(\ShowModel.LogEntry.date, order: .reverse)]
 
     enum Filter: String, CaseIterable {
-        case all = "All", fired = "Fired", failed = "Failed", dropouts = "Dropouts"
+        case all = "All", fired = "Fired", ended = "Ended", failed = "Failed", dropouts = "Dropouts"
 
         func includes(_ kind: ShowModel.LogEntry.Kind) -> Bool {
             switch self {
             case .all: return true
-            case .fired: return kind == .fired
+            case .fired: return kind == .fired || kind == .jump
+            case .ended: return kind == .ended
             case .failed: return kind == .failed || kind == .problem
             case .dropouts: return kind == .dropout
             }
@@ -310,7 +311,9 @@ extension ShowModel.LogEntry.Kind {
         case .fired, .sent: return "checkmark.circle.fill"
         case .failed, .problem: return "xmark.circle.fill"
         case .dropout: return "exclamationmark.triangle.fill"
+        case .ended: return "flag.fill"
         case .stop: return "stop.circle.fill"
+        case .jump: return "arrow.up.right.and.arrow.down.left"
         case .failover: return "arrow.left.arrow.right.circle.fill"
         case .armed: return "bolt.fill"
         case .disarmed: return "bolt.slash"
@@ -322,8 +325,8 @@ extension ShowModel.LogEntry.Kind {
         switch self {
         case .fired, .sent: return StateColor.ok
         case .failed, .problem, .armed: return StateColor.alert
-        case .dropout, .failover: return StateColor.caution
-        case .stop, .disarmed, .info: return StateColor.idle
+        case .dropout, .failover, .jump: return StateColor.caution
+        case .ended, .stop, .disarmed, .info: return StateColor.idle
         }
     }
 }

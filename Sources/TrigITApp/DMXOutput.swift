@@ -102,6 +102,9 @@ final class DMXStreamer {
     private let sender = DMXSocketSender()
     private var mixer = DMXPulseMixer<UniverseKey>()
     private var streams: [UniverseKey: Destination] = [:]
+    /// Universes kept only long enough to finish an in-flight pulse after their
+    /// Action was removed from the Set; dropped on the release send.
+    private var retiring: Set<UniverseKey> = []
     private var sequences: [UniverseKey: UInt8] = [:]
     private var lastSent: [UniverseKey: Double] = [:]
     private var failing: Set<UniverseKey> = []
@@ -117,6 +120,8 @@ final class DMXStreamer {
     }
 
     /// Streams exactly the universes the Set uses on Destinations with a DMX output.
+    /// Universes with a pulse still running stay until that pulse ends, so a
+    /// deleted Action mid-pulse still releases the channel to 0.
     func update(for set: ShowSet) {
         var next: [UniverseKey: Destination] = [:]
         for (id, universes) in set.dmxUniversesInUse {
@@ -125,9 +130,22 @@ final class DMXStreamer {
                 next[UniverseKey(destination: id, universe: universe)] = destination
             }
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        var keepRetiring: Set<UniverseKey> = []
+        for (key, destination) in streams where next[key] == nil {
+            if mixer.hasActivePulses(key, at: now) {
+                next[key] = destination
+                keepRetiring.insert(key)
+            } else {
+                // One last zero frame so the receiver does not hold the old level.
+                send(key, at: now)
+            }
+        }
         streams = next
+        retiring = keepRetiring
         failing.formIntersection(next.keys)
         lastSent = lastSent.filter { next[$0.key] != nil }
+        sequences = sequences.filter { next[$0.key] != nil }
     }
 
     /// Starts a pulse now. Throws if the Destination can't take it.
@@ -193,6 +211,15 @@ final class DMXStreamer {
             if failing.insert(key).inserted {
                 onError?("\(destination.name) \(output.name) universe \(key.universe): \(error.localizedDescription)")
             }
+        }
+        // After the release frame, stop streaming universes that only existed
+        // to finish a deleted pulse Action.
+        if retiring.contains(key), !mixer.hasActivePulses(key, at: time) {
+            retiring.remove(key)
+            streams[key] = nil
+            lastSent[key] = nil
+            sequences[key] = nil
+            failing.remove(key)
         }
     }
 

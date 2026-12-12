@@ -38,6 +38,8 @@ final class MIDIOutput {
 
     /// Called on the main queue when outputs appear or disappear.
     var onOutputsChanged: (() -> Void)?
+    /// Called on the main queue when a deferred Note Off fails to send.
+    var onNoteOffError: ((String) -> Void)?
 
     private var client = MIDIClientRef()
     private var port = MIDIPortRef()
@@ -91,7 +93,11 @@ final class MIDIOutput {
         try send(note.noteOn, to: output)
         let release = DispatchWorkItem { [weak self] in
             guard let self, self.heldNotes.removeValue(forKey: held) != nil else { return }
-            try? self.send(note.noteOff, to: output)
+            do {
+                try self.send(note.noteOff, to: output)
+            } catch {
+                self.onNoteOffError?(error.localizedDescription)
+            }
         }
         heldNotes[held] = release
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.noteLength, execute: release)
@@ -103,7 +109,11 @@ final class MIDIOutput {
         heldNotes.removeAll()
         for (held, release) in notes {
             release.cancel()
-            try? send(held.note.noteOff, to: MIDIPortReference(uniqueID: held.output, name: ""))
+            do {
+                try send(held.note.noteOff, to: MIDIPortReference(uniqueID: held.output, name: ""))
+            } catch {
+                onNoteOffError?(error.localizedDescription)
+            }
         }
     }
 

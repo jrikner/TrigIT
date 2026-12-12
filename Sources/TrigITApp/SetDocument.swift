@@ -61,6 +61,7 @@ extension ShowModel {
     /// Called on a normal quit, so the next launch shows the welcome screen.
     static func markQuitCleanly() {
         UserDefaults.standard.set(true, forKey: quitCleanlyKey)
+        ShowModel.clearShowLockForCleanQuit()
     }
 
     func open(_ url: URL) {
