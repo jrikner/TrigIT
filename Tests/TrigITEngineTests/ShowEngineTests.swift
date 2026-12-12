@@ -119,7 +119,7 @@ final class ShowEngineTests: XCTestCase {
         XCTAssertTrue(events.contains(.currentSongChanged(nil)))
     }
 
-    func testFrameRateChangeIsNotAJump() {
+    func testFrameRateChangeAloneIsNotAJump() {
         var engine = ShowEngine(set: ShowSet(songs: [intro]))
         let first = TimecodeReading(timecode: tc("01:00:00:00"), frameRate: .fps25, source: .simulator, timestamp: 1_000)
         let second = TimecodeReading(timecode: tc("01:00:00:01"), frameRate: .fps30, source: .simulator,
@@ -128,6 +128,30 @@ final class ShowEngineTests: XCTestCase {
         let events = engine.handle(second)
         XCTAssertFalse(events.contains { if case .jumped = $0 { return true } else { return false } })
         XCTAssertTrue(events.contains(.frameRateChanged(.fps30)))
+    }
+
+    func testFrameRateChangePlusRelocationIsAJump() {
+        var engine = ShowEngine(set: ShowSet(songs: [intro, outro]))
+        let first = TimecodeReading(timecode: tc("01:00:00:00"), frameRate: .fps25, source: .simulator, timestamp: 1_000)
+        let second = TimecodeReading(timecode: tc("02:00:00:00"), frameRate: .fps30, source: .simulator,
+                                     timestamp: 1_000 + 1 / FrameRate.fps25.realFramesPerSecond)
+        _ = engine.handle(first)
+        let events = engine.handle(second)
+        XCTAssertTrue(events.contains { if case .jumped = $0 { return true } else { return false } })
+        XCTAssertEqual(events.compactMap { if case .fired(let id, _) = $0 { return id } else { return nil } }, [outro.id])
+        XCTAssertFalse(events.contains { if case .ended = $0 { return true } else { return false } },
+                       "a Jump out of a Song must not End it")
+    }
+
+    func testUpdateSetDoesNotMarkANewSongAsEntered() {
+        timeline.play(from: "01:10:00:00", frames: 5) // gap between Songs
+        XCTAssertNil(timeline.engine.currentSongID)
+        let late = Song(id: SongID(rawValue: 9), name: "Encore", start: tc("01:09:00:00"), end: tc("01:11:00:00"))
+        timeline.engine.updateSet(ShowSet(songs: [intro, anthem, late, outro]))
+        XCTAssertNil(timeline.engine.currentSongID)
+        timeline.clearEvents()
+        timeline.play(frames: 1)
+        XCTAssertEqual(timeline.fired, [late.id], "the next reading must Enter the new Song")
     }
 
     func testManualFireStopClearsTheCurrentSong() {

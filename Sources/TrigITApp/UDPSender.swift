@@ -82,11 +82,23 @@ final class UDPSender {
                 return finish(SendError.interfaceUnavailable(destination.networkInterface ?? "?"))
             }
             let data = Data(bytes)
-            if connection.state == .ready {
+            // Keep Action order: if anything is already queued for this
+            // connection, append and let the ready flush send in order.
+            if connection.state == .ready, pending[key] == nil {
                 connection.send(content: data, completion: .contentProcessed { error in finish(error) })
             } else {
                 pending[key, default: []].append((data, finish))
+                if connection.state == .ready {
+                    flushPending(key, on: connection)
+                }
             }
+        }
+    }
+
+    private func flushPending(_ key: ConnectionKey, on connection: NWConnection) {
+        let waiting = pending.removeValue(forKey: key) ?? []
+        for (data, finish) in waiting {
+            connection.send(content: data, completion: .contentProcessed { error in finish(error) })
         }
     }
 
@@ -109,10 +121,7 @@ final class UDPSender {
             self.queue.async {
                 switch state {
                 case .ready:
-                    let waiting = self.pending.removeValue(forKey: key) ?? []
-                    for (data, finish) in waiting {
-                        connection.send(content: data, completion: .contentProcessed { error in finish(error) })
-                    }
+                    self.flushPending(key, on: connection)
                 case .failed(let error):
                     let waiting = self.pending.removeValue(forKey: key) ?? []
                     for (_, finish) in waiting { finish(SendError.connectionFailed(error.localizedDescription)) }

@@ -182,18 +182,19 @@ public struct ShowEngine: Sendable {
     }
 
     /// Replaces the Set. Nothing fires here; the next reading applies the new
-    /// Songs with the normal rules. If the current Song was deleted, or a
-    /// timecode-only Song's span no longer contains the Playhead, the current
-    /// Song is cleared so the Show screen stays consistent.
+    /// Songs with the normal rules. Stale current/timecode membership is
+    /// cleared when a Song is deleted or a timecode-only Song no longer
+    /// contains the Playhead, but a new Song covering the Playhead is not
+    /// marked entered here — that waits for the next reading.
     @discardableResult
     public mutating func updateSet(_ newSet: ShowSet) -> [EngineEvent] {
         set = newSet
         var events: [EngineEvent] = []
-        if let id = timecodeSongID, !newSet.songs.contains(where: { $0.id == id }) {
-            timecodeSongID = nil
-        }
-        if let playhead {
-            timecodeSongID = newSet.song(at: playhead)?.id
+        if let id = timecodeSongID {
+            let stillHere = newSet.songs.first(where: { $0.id == id }).map { song in
+                playhead.map { song.contains($0) } ?? true
+            } ?? false
+            if !stillHere { timecodeSongID = nil }
         }
         if let current = currentSongID {
             guard let song = newSet.songs.first(where: { $0.id == current }) else {
@@ -424,14 +425,18 @@ public struct ShowEngine: Sendable {
     }
 
     /// A Jump is any landing far from where natural playback from the previous
-    /// reading would be by now. A frame-rate change alone is not a Jump: the
-    /// indices only compare when both readings share a rate.
+    /// reading would be by now. Positions are compared in content seconds so a
+    /// frame-rate change alone is not a Jump, but a rate change plus a relocate
+    /// still is.
     private func isJump(from previous: TimecodeReading, to reading: TimecodeReading) -> Bool {
-        guard previous.frameRate == reading.frameRate else { return false }
-        let rate = previous.frameRate
         let elapsed = max(0, reading.timestamp - previous.timestamp)
-        let expected = Double(previous.timecode.frameIndex(at: rate)) + elapsed * rate.realFramesPerSecond
-        let actual = Double(reading.timecode.frameIndex(at: rate))
-        return abs(actual - expected) > Self.jumpToleranceFrames
+        let previousSeconds = Double(previous.timecode.frameIndex(at: previous.frameRate))
+            / previous.frameRate.realFramesPerSecond
+        let expectedSeconds = previousSeconds + elapsed
+        let actualSeconds = Double(reading.timecode.frameIndex(at: reading.frameRate))
+            / reading.frameRate.realFramesPerSecond
+        let slowest = min(previous.frameRate.realFramesPerSecond, reading.frameRate.realFramesPerSecond)
+        let toleranceSeconds = Double(Self.jumpToleranceFrames) / slowest
+        return abs(actualSeconds - expectedSeconds) > toleranceSeconds
     }
 }
