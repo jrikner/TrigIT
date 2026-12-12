@@ -55,10 +55,14 @@ final class ShowModel: ObservableObject {
         let timecode: Timecode?
         let ok: Bool
         let errorText: String?
+        /// The firing this result belongs to, so a late OSC completion from an
+        /// earlier fire cannot settle a later one.
+        let firingID: UUID?
     }
 
     /// The last time a Song fired, for the Show screen's status bar.
     struct Firing: Equatable {
+        let id: UUID
         let songID: SongID
         let date: Date
         let actionIDs: [ActionID]
@@ -844,8 +848,8 @@ final class ShowModel: ObservableObject {
             let sent = isArmed || cause == .manual
             if sent { firedThisRun.insert(id) }
             unsentSongID = sent ? nil : id
-            lastFiring = Firing(songID: id, date: Date(), actionIDs: song(id)?.startActions.map(\.id) ?? [],
-                                sent: sent)
+            lastFiring = Firing(id: UUID(), songID: id, date: Date(),
+                                actionIDs: song(id)?.startActions.map(\.id) ?? [], sent: sent)
             switch cause {
             case .manual: record("Fired \(name) by hand", kind: .fired)
             case .entering, .note:
@@ -869,8 +873,11 @@ final class ShowModel: ObservableObject {
             record("Timecode dropout: \(Int((seconds * 1000).rounded())) ms gap", kind: .dropout)
         case .send(let outgoing):
             send(outgoing)
-        case .missingDestination(let songID, _):
+        case .missingDestination(let songID, let actionID):
             record("\(song(songID)?.name ?? "?"): Action skipped, its Destination was deleted", isError: true)
+            sendResults[actionID] = SendResult(date: Date(), timecode: playhead, ok: false,
+                                               errorText: "Destination was deleted",
+                                               firingID: lastFiring?.id)
         case .armedChanged(let armed):
             isArmed = armed
             record(armed ? "Armed" : "Disarmed", kind: armed ? .armed : .disarmed)
@@ -969,9 +976,11 @@ final class ShowModel: ObservableObject {
 
     private func deliver(_ message: Action.Message, actionID: ActionID?, to destination: Destination, summary: String) {
         let timecode = playhead
+        let firingID = lastFiring?.id
         let finish = { [weak self] (error: String?) in
             guard let self else { return }
-            let result = SendResult(date: Date(), timecode: timecode, ok: error == nil, errorText: error)
+            let result = SendResult(date: Date(), timecode: timecode, ok: error == nil, errorText: error,
+                                    firingID: firingID)
             if let actionID { self.sendResults[actionID] = result }
             self.destinationSends[destination.id] = result
             self.destinationChecker.sendFinished(destination.id, over: message.transport, error: error)
@@ -1045,7 +1054,7 @@ final class ShowModel: ObservableObject {
         guard firing.sent else { return ("\(name) fired, disarmed, nothing sent", nil) }
         if total == 0 { return ("\(name) fired", false) }
         let settled = firing.actionIDs.compactMap { id -> Bool? in
-            guard let result = sendResults[id], result.date >= firing.date else { return nil }
+            guard let result = sendResults[id], result.firingID == firing.id else { return nil }
             return result.ok
         }
         let failed = settled.filter { !$0 }.count

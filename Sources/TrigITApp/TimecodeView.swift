@@ -226,7 +226,7 @@ struct FireLogView: View {
             switch self {
             case .all: return true
             case .fired: return kind == .fired || kind == .jump
-            case .ended: return kind == .ended || kind == .stop
+            case .ended: return kind == .ended
             case .failed: return kind == .failed || kind == .problem
             case .dropouts: return kind == .dropout
             }

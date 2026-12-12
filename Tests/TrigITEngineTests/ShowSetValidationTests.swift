@@ -24,5 +24,17 @@ final class ShowSetValidationTests: XCTestCase {
         XCTAssertFalse(Destination.isValidHost("   "))
         XCTAssertFalse(Destination.isValidHost("bad host"))
         XCTAssertFalse(Destination.isValidHost("one two"))
+        XCTAssertFalse(Destination.isValidHost(":"))
+        XCTAssertFalse(Destination.isValidHost("..."))
+        XCTAssertFalse(Destination.isValidHost("_"))
+    }
+
+    func testValidIPv4Host() {
+        XCTAssertTrue(Destination.isValidIPv4Host("127.0.0.1"))
+        XCTAssertTrue(Destination.isValidIPv4Host("2.255.255.255"))
+        XCTAssertFalse(Destination.isValidIPv4Host("resolume.local"))
+        XCTAssertFalse(Destination.isValidIPv4Host("1.2.3"))
+        XCTAssertFalse(Destination.isValidIPv4Host("1.2.3.256"))
+        XCTAssertFalse(Destination.isValidIPv4Host("01.2.3.4"))
     }
 }

@@ -203,11 +203,36 @@ public struct Destination: Identifiable, Hashable, Sendable {
     /// The DMX protocol, if DMX is on.
     public var activeDMXOutput: DMXOutput? { usesDMX ? dmxOutput : nil }
 
-    /// Whether `host` is a usable OSC or DMX address (non-empty, no spaces).
+    /// Whether `host` is a usable OSC address (hostname or IPv4; non-empty).
+    /// Pure Swift — no Foundation — so the engine stays portable.
     public static func isValidHost(_ host: String) -> Bool {
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return false }
+        let trimmed = trimmedASCII(host)
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return false }
+        guard trimmed.contains(where: { $0.isLetter || $0.isNumber }) else { return false }
         return trimmed.allSatisfy { $0.isLetter || $0.isNumber || ".-:_".contains($0) }
+    }
+
+    /// Whether `host` is an IPv4 address (DMX uses `inet_pton`, not DNS).
+    public static func isValidIPv4Host(_ host: String) -> Bool {
+        let trimmed = trimmedASCII(host)
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            guard let value = UInt8(part), String(value) == String(part) else { return false }
+            return true
+        }
+    }
+
+    private static func trimmedASCII(_ host: String) -> String {
+        var start = host.startIndex
+        while start < host.endIndex, host[start].isWhitespace { start = host.index(after: start) }
+        var end = host.endIndex
+        while end > start {
+            let previous = host.index(before: end)
+            guard host[previous].isWhitespace else { break }
+            end = previous
+        }
+        return String(host[start..<end])
     }
 }
 
