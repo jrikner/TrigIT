@@ -12,6 +12,21 @@ final class OverlapTests: XCTestCase {
         Song(id: SongID(rawValue: id), name: "New", start: tc(start), end: tc(end))
     }
 
+    func testANewSongGoesInTheHourAfterTheLastSong() {
+        XCTAssertEqual(ShowSet().freeHourForNewSong(), tc("01:00:00:00"), "never hour 0 in an empty Set")
+        XCTAssertEqual(ShowSet(songs: [intro, anthem]).freeHourForNewSong(), tc("03:00:00:00"))
+        XCTAssertEqual(ShowSet(songs: [anthem]).freeHourForNewSong(), tc("03:00:00:00"), "not the gap before")
+    }
+
+    func testANewSongWrapsToEarlierHoursOnlyWhenTheLaterOnesAreTaken() {
+        let late = song("23:00:00:00", "23:30:00:00")
+        XCTAssertEqual(ShowSet(songs: [intro, late]).freeHourForNewSong(), tc("02:00:00:00"))
+        let all = (1...23).map { song(String(format: "%02d:00:00:00", $0), String(format: "%02d:30:00:00", $0), id: UInt64($0)) }
+        XCTAssertEqual(ShowSet(songs: all).freeHourForNewSong(), tc("00:00:00:00"), "hour 0 is the last resort")
+        let full = all + [song("00:00:00:00", "00:30:00:00", id: 99)]
+        XCTAssertNil(ShowSet(songs: full).freeHourForNewSong())
+    }
+
     func testSpansIncludeBothEnds() {
         XCTAssertTrue(intro.overlaps(song("01:04:00:00", "01:10:00:00")), "sharing the last frame")
         XCTAssertTrue(intro.overlaps(song("00:50:00:00", "01:00:00:00")), "sharing the first frame")

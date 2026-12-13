@@ -185,6 +185,11 @@ final class ShowModel: ObservableObject {
     private static let showLockedKey = "TrigIT.showLocked"
 
     private static let maxLogEntries = 500
+    /// Jumps come in bursts while a source is scrubbed or shuttled. The Fire
+    /// Log gets the first one, then one summary line when the burst ends, so
+    /// a scrub can't push the Fired and Failed lines out of the log.
+    private var jumpBurst: (last: Double, more: Int, landed: Timecode)?
+    private static let jumpBurstGap = 1.0
     /// Avoid spamming the Fire Log when the daily show log can't be written.
     private var showLogWriteFailed = false
 
@@ -324,11 +329,11 @@ final class ShowModel: ObservableObject {
         apply(engine.updateSet(newSet))
         canUndo = history.canUndo
         canRedo = history.canRedo
-        warnAboutSetProblems(newSet)
     }
 
     /// Logs problems a hand-edited Set can carry that the editor would block.
-    private func warnAboutSetProblems(_ set: ShowSet) {
+    /// Called when a Set is opened, not on every undo or redo.
+    func warnAboutSetProblems(_ set: ShowSet) {
         let overlaps = set.overlappingSongPairs()
         if !overlaps.isEmpty {
             let names = overlaps.map { "\"\($0.0.name)\" / \"\($0.1.name)\"" }.joined(separator: ", ")
@@ -354,7 +359,7 @@ final class ShowModel: ObservableObject {
     /// Adds a Song in the next free hour; returns its ID, or nil if refused.
     @discardableResult
     func addSong() -> SongID? {
-        guard let start = nextFreeHour() else {
+        guard let start = set.freeHourForNewSong() else {
             refusedEdit = RefusedEdit(songID: SongID(), conflicts: [],
                                       message: "No free five-minute span left today; free an hour or set times by hand")
             record(refusedEdit!.message, isError: true)
@@ -820,6 +825,16 @@ final class ShowModel: ObservableObject {
             feed(reading, from: role)
         }
         apply(engine.tick(at: now))
+        if let burst = jumpBurst, now - burst.last >= Self.jumpBurstGap { endJumpBurst() }
+    }
+
+    /// Logs how many more Jumps followed the one already in the Fire Log.
+    private func endJumpBurst() {
+        guard let burst = jumpBurst else { return }
+        jumpBurst = nil
+        guard burst.more > 0 else { return }
+        record("\(burst.more) more Jump\(burst.more == 1 ? "" : "s"), landing at \(burst.landed)",
+               timecode: burst.landed, kind: .jump)
     }
 
     private func feed(_ reading: TimecodeReading, from role: SourceRole) {
@@ -883,7 +898,13 @@ final class ShowModel: ObservableObject {
             record(armed ? "Armed" : "Disarmed", kind: armed ? .armed : .disarmed)
             if armed { markCurrentVersionUsedInShow() }
         case .jumped(let from, let to):
-            record("Jump \(from) → \(to)", kind: .jump)
+            if let burst = jumpBurst, now - burst.last < Self.jumpBurstGap {
+                jumpBurst = (now, burst.more + 1, to)
+            } else {
+                endJumpBurst()
+                record("Jump \(from) → \(to)", kind: .jump)
+                jumpBurst = (now, 0, to)
+            }
         case .sourceHealthChanged(let role, let healthy):
             if healthy { healthySources.insert(role) } else { healthySources.remove(role) }
         case .liveSourceChanged(let role):
@@ -1122,24 +1143,6 @@ final class ShowModel: ObservableObject {
                 if log.count > Self.maxLogEntries { log.removeLast() }
             }
         }
-    }
-
-    /// The start of a free five-minute span on a whole hour, or nil if none fit.
-    private func nextFreeHour() -> Timecode? {
-        let candidate = Song(
-            name: "probe",
-            start: .zero,
-            end: Timecode(hours: 0, minutes: 5, seconds: 0, frames: 0)!
-        )
-        for hour in 0...23 {
-            guard let start = Timecode(hours: hour, minutes: 0, seconds: 0, frames: 0),
-                  let end = Timecode(hours: hour, minutes: 5, seconds: 0, frames: 0) else { continue }
-            var probe = candidate
-            probe.start = start
-            probe.end = end
-            if set.songsOverlapping(probe).isEmpty { return start }
-        }
-        return nil
     }
 
     /// The Set created on first launch, to try things with straight away.

@@ -34,6 +34,22 @@ extension ShowSet {
         }
         return []
     }
+
+    /// Where `+ Song` puts a new Song: the start of a free five-minute span on
+    /// a whole hour, or nil if no hour has one. The hour after the last Song
+    /// comes first, then the later hours, then the earlier ones. Hour 0 is the
+    /// last resort: timecode often starts or idles at 00:00:00:00, and a Song
+    /// there fires the moment it runs.
+    public func freeHourForNewSong() -> Timecode? {
+        let lastHour = songs.filter(\.hasSpan).map(\.end.hours).max() ?? 0
+        let hours = (1...24).map { (lastHour + $0) % 24 }.filter { $0 != 0 } + [0]
+        for hour in hours {
+            guard let start = Timecode(hours: hour, minutes: 0, seconds: 0, frames: 0),
+                  let end = Timecode(hours: hour, minutes: 5, seconds: 0, frames: 0) else { continue }
+            if songsOverlapping(Song(name: "", start: start, end: end)).isEmpty { return start }
+        }
+        return nil
+    }
 }
 
 // MARK: - Note Clashes
