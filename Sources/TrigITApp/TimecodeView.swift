@@ -220,15 +220,16 @@ struct FireLogView: View {
     @State private var sortOrder = [KeyPathComparator(\ShowModel.LogEntry.date, order: .reverse)]
 
     enum Filter: String, CaseIterable {
-        case all = "All", fired = "Fired", ended = "Ended", failed = "Failed", dropouts = "Dropouts"
+        case all = "All", fired = "Fired", ended = "Ended", failed = "Failed", dropouts = "Dropouts", jumps = "Jumps"
 
         func includes(_ kind: ShowModel.LogEntry.Kind) -> Bool {
             switch self {
             case .all: return true
-            case .fired: return kind == .fired || kind == .jump
+            case .fired: return kind == .fired
             case .ended: return kind == .ended
             case .failed: return kind == .failed || kind == .problem
             case .dropouts: return kind == .dropout
+            case .jumps: return kind == .jump
             }
         }
     }

@@ -182,32 +182,28 @@ public struct ShowEngine: Sendable {
     }
 
     /// Replaces the Set. Nothing fires here; the next reading applies the new
-    /// Songs with the normal rules. Stale current/timecode membership is
-    /// cleared when a Song is deleted or a timecode-only Song no longer
-    /// contains the Playhead, but a new Song covering the Playhead is not
-    /// marked entered here — that waits for the next reading.
+    /// Songs with the normal rules, so a Song whose end is moved before the
+    /// Playhead while timecode runs Ends on the next reading, as if played
+    /// past. Two things can't wait for a reading and are cleared now: a
+    /// deleted Song, and, while timecode is stopped, a timecode-only Song that
+    /// no longer contains the Playhead. A new Song covering the Playhead is
+    /// never marked entered here.
     @discardableResult
     public mutating func updateSet(_ newSet: ShowSet) -> [EngineEvent] {
         set = newSet
-        var events: [EngineEvent] = []
-        if let id = timecodeSongID {
-            let stillHere = newSet.songs.first(where: { $0.id == id }).map { song in
-                playhead.map { song.contains($0) } ?? true
-            } ?? false
-            if !stillHere { timecodeSongID = nil }
+        let waitsForTimecode = isStopped || lastReading == nil
+        let playhead = playhead
+        func isStale(_ id: SongID, timecodeOnly: Bool) -> Bool {
+            guard let song = newSet.songs.first(where: { $0.id == id }) else { return true }
+            guard waitsForTimecode, let playhead, !song.contains(playhead) else { return false }
+            return !timecodeOnly || (song.hasSpan && song.startNote == nil)
         }
-        if let current = currentSongID {
-            guard let song = newSet.songs.first(where: { $0.id == current }) else {
-                currentSongID = nil
-                events.append(.currentSongChanged(nil))
-                return events
-            }
-            if song.hasSpan, song.startNote == nil, let playhead, !song.contains(playhead) {
-                currentSongID = nil
-                events.append(.currentSongChanged(nil))
-            }
+        if let id = timecodeSongID, isStale(id, timecodeOnly: false) { timecodeSongID = nil }
+        if let id = currentSongID, isStale(id, timecodeOnly: true) {
+            currentSongID = nil
+            return [.currentSongChanged(nil)]
         }
-        return events
+        return []
     }
 
     /// Feeds one timecode reading from the Primary or Backup Source and

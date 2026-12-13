@@ -22,6 +22,7 @@ final class UDPSender {
         case invalidPort
         case invalidHost(String)
         case connectionFailed(String)
+        case notReady
 
         var errorDescription: String? {
             switch self {
@@ -29,6 +30,7 @@ final class UDPSender {
             case .invalidPort: return "port 0 is not valid"
             case .invalidHost(let host): return "\"\(host)\" is not a valid host"
             case .connectionFailed(let reason): return reason
+            case .notReady: return "no network connection to the host within 1 second; not sent"
             }
         }
     }
@@ -65,8 +67,21 @@ final class UDPSender {
         connections.values.forEach { $0.cancel() }
     }
 
-    /// Pending datagrams waiting for a brand-new connection to become ready.
-    private var pending: [ConnectionKey: [(Data, (Error?) -> Void)]] = [:]
+    /// How long a datagram may wait for its connection. A cue that leaves
+    /// later than this is worse than one that fails: without the limit, sends
+    /// made while the network was down would all go out when it came back.
+    private static let readyTimeout = 1.0
+
+    private struct Pending {
+        let id: UInt64
+        let data: Data
+        let finish: (Error?) -> Void
+    }
+
+    /// Datagrams waiting for their connection to become ready, oldest first.
+    /// Never holds an empty list: no entry means nothing is waiting.
+    private var pending: [ConnectionKey: [Pending]] = [:]
+    private var lastPendingID: UInt64 = 0
 
     /// Sends `bytes` as one datagram. `completion` runs on the main queue with
     /// nil on success. A new connection waits until it is ready so the first
@@ -87,9 +102,15 @@ final class UDPSender {
             if connection.state == .ready, pending[key] == nil {
                 connection.send(content: data, completion: .contentProcessed { error in finish(error) })
             } else {
-                pending[key, default: []].append((data, finish))
+                lastPendingID += 1
+                let id = lastPendingID
+                pending[key, default: []].append(Pending(id: id, data: data, finish: finish))
                 if connection.state == .ready {
                     flushPending(key, on: connection)
+                } else {
+                    queue.asyncAfter(deadline: .now() + Self.readyTimeout) { [weak self] in
+                        self?.failPending(key, through: id)
+                    }
                 }
             }
         }
@@ -97,9 +118,20 @@ final class UDPSender {
 
     private func flushPending(_ key: ConnectionKey, on connection: NWConnection) {
         let waiting = pending.removeValue(forKey: key) ?? []
-        for (data, finish) in waiting {
-            connection.send(content: data, completion: .contentProcessed { error in finish(error) })
+        for item in waiting {
+            let finish = item.finish
+            connection.send(content: item.data, completion: .contentProcessed { error in finish(error) })
         }
+    }
+
+    /// Fails the datagrams queued up to and including `id` that are still
+    /// waiting for their connection.
+    private func failPending(_ key: ConnectionKey, through id: UInt64) {
+        guard let waiting = pending[key] else { return }
+        let late = waiting.filter { $0.id <= id }
+        let rest = waiting.filter { $0.id > id }
+        pending[key] = rest.isEmpty ? nil : rest
+        for item in late { item.finish(SendError.notReady) }
     }
 
     /// An open connection for the key, created on first use. Returns nil when
@@ -124,11 +156,11 @@ final class UDPSender {
                     self.flushPending(key, on: connection)
                 case .failed(let error):
                     let waiting = self.pending.removeValue(forKey: key) ?? []
-                    for (_, finish) in waiting { finish(SendError.connectionFailed(error.localizedDescription)) }
+                    for item in waiting { item.finish(SendError.connectionFailed(error.localizedDescription)) }
                     self.connections[key] = nil
                 case .cancelled:
                     let waiting = self.pending.removeValue(forKey: key) ?? []
-                    for (_, finish) in waiting { finish(SendError.connectionFailed("connection cancelled")) }
+                    for item in waiting { item.finish(SendError.connectionFailed("connection cancelled")) }
                     self.connections[key] = nil
                 default:
                     break

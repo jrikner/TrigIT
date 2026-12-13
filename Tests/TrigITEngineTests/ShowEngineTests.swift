@@ -109,14 +109,34 @@ final class ShowEngineTests: XCTestCase {
         XCTAssertTrue(events.contains(.currentSongChanged(nil)))
     }
 
-    func testShrinkingTheCurrentSongOffThePlayheadClearsIt() {
+    func testShrinkingTheCurrentSongBehindARunningPlayheadEndsItOnTheNextReading() {
         timeline.play(from: "01:02:00:00", frames: 5)
         XCTAssertEqual(timeline.engine.currentSongID, intro.id)
         var shrunk = intro
         shrunk.end = tc("01:01:00:00")
         let events = timeline.engine.updateSet(ShowSet(songs: [shrunk, anthem, outro]))
+        XCTAssertEqual(events, [], "nothing happens until the next reading")
+        XCTAssertEqual(timeline.engine.currentSongID, intro.id)
+        timeline.clearEvents()
+        timeline.play(frames: 1)
+        XCTAssertEqual(timeline.ended, [.ended(intro.id, .playedPastEnd)])
         XCTAssertNil(timeline.engine.currentSongID)
-        XCTAssertTrue(events.contains(.currentSongChanged(nil)))
+    }
+
+    func testShrinkingTheCurrentSongOffAStoppedPlayheadClearsItWithoutEndingIt() {
+        timeline.play(from: "01:02:00:00", frames: 5)
+        timeline.silence(5)
+        XCTAssertTrue(timeline.engine.isStopped)
+        XCTAssertEqual(timeline.engine.currentSongID, intro.id)
+        var shrunk = intro
+        shrunk.end = tc("01:01:00:00")
+        let events = timeline.engine.updateSet(ShowSet(songs: [shrunk, anthem, outro]))
+        XCTAssertEqual(events, [.currentSongChanged(nil)])
+        XCTAssertNil(timeline.engine.currentSongID)
+        timeline.clearEvents()
+        timeline.play(from: "01:02:00:05", frames: 2)
+        XCTAssertEqual(timeline.ended, [], "timecode resuming must not End a Song cleared while stopped")
+        XCTAssertEqual(timeline.fired, [])
     }
 
     func testFrameRateChangeAloneIsNotAJump() {

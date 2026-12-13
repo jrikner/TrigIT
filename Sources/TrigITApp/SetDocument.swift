@@ -78,6 +78,7 @@ extension ShowModel {
             showingWelcome = false
             openingSetName = url.deletingPathExtension().lastPathComponent
             record("Opened \(url.lastPathComponent)")
+            warnAboutSetProblems(loaded)
         } catch {
             // Never overwrite a file we couldn't read: start an unsaved empty Set.
             history.reset()
