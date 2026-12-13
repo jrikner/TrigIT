@@ -7,9 +7,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BUNDLE_ID="${TRIGIT_BUNDLE_ID:-com.ncoab.trigit}"
-# The version people see (TRIGIT_VERSION, default 1.0) and a build number
-# that goes up with every commit.
-VERSION="${TRIGIT_VERSION:-1.0}"
+# The version people see (TRIGIT_VERSION, default the latest v* tag, or 1.0
+# with no tags) and a build number that goes up with every commit.
+TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+VERSION="${TRIGIT_VERSION:-${TAG:-v1.0}}"
+VERSION="${VERSION#v}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 APP=build/TrigIT.app
 
