@@ -84,6 +84,9 @@ int main()
 	getsockname( receiver, reinterpret_cast< sockaddr* >( &bound ), &length );
 	Socket sender = socket( AF_INET, SOCK_DGRAM, 0 );
 
+	sendTimecode( sender, core.port(), 0, 0, 0, 23, 0 );
+	check( eventually( [ & ] { return core.status().playhead == "00:00:00:23"; } ), "timecode works before a Set or Cue is configured" );
+
 	core.loadSetText( "this is not a Set" );
 	check( eventually( [ & ] { return core.status().message == "Not a TrigIT Set file"; } ), "refuses a file that is not a Set" );
 
@@ -136,6 +139,97 @@ int main()
 	check( receive( receiver, 1000 ) == foo, "the next Cue fires on its own frame, with its OSC address and arguments" );
 	core.setCues( { { "", "" } }, port );
 	check( eventually( [ & ] { return core.status().message.rfind( "Loaded Test:", 0 ) == 0; } ), "with no Cues, the Set file is the Set again" );
+
+	core.setCues( { { "03:00:00:00", "" } }, port );
+	check( eventually( [ & ] { return core.status().message.find( "Cue 1:" ) == 0; } ), "reports an incomplete Cue" );
+	sendTimecode( sender, core.port(), 1, 0, 0, 0, 1 );
+	check( receive( receiver, 100 ).empty(), "an incomplete Cue cannot fire the hidden file" );
+	core.setCues( {}, port );
+	check( eventually( [ & ] { return core.status().message.find( "Loaded Test:" ) == 0; } ), "clearing incomplete Cues restores file mode" );
+	core.loadSetFile( "" );
+	check( eventually( [ & ] { return core.status().message == "No Set loaded"; } ), "clearing the file unloads it" );
+	sendTimecode( sender, core.port(), 2, 0, 0, 0, 1 );
+	check( receive( receiver, 100 ).empty(), "cleared file cannot fire" );
+
+	const auto shortSet = R"({"format":"TrigIT Set","version":1,"set":{"name":"\u00c5ngstr\u00f6m","stopTime":0.5,
+		"destinations":[{"id":"d","name":"Local","host":"127.0.0.1","port":)" + port + R"(}],
+		"songs":[{"id":"a","name":"First","start":"00:00:00:00","end":"00:00:00:03",
+		"startActions":[{"destination":"d","type":"osc","osc":{"address":"/start"}}],
+		"stopActions":[{"destination":"d","type":"osc","osc":{"address":"/end"}}]}]}})";
+	core.loadSetText( shortSet );
+	check( eventually( [ & ] { return core.status().message == u8"Loaded \u00c5ngstr\u00f6m: 1 Songs"; } ), "loads escaped Unicode in a Set" );
+	const std::string start( "/start\0\0,\0\0\0", 12 ), end( "/end\0\0\0\0,\0\0\0", 12 );
+	sendTimecode( sender, core.port(), 0, 0, 0, 3, 1 );
+	check( receive( receiver, 500 ) == start, "loaded Set fires Start" );
+	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds( 650 );
+	bool alerted = false;
+	while( std::chrono::steady_clock::now() < deadline )
+	{
+		sendTimecode( sender, core.port(), 0, 0, 0, 0, 255 );
+		alerted |= core.status().alert == "allTimecodeLost";
+		std::this_thread::sleep_for( std::chrono::milliseconds( 2 ) );
+	}
+	check( alerted && core.status().message == "Timecode stopped", "unrelated UDP traffic cannot hide loss or Stop" );
+	sendTimecode( sender, core.port(), 0, 0, 0, 3, 1 );
+	check( receive( receiver, 500 ) == start, "resuming after Stop retriggers once" );
+	sendTimecode( sender, core.port(), 0, 0, 0, 4, 1 );
+	check( receive( receiver, 500 ) == end, "playing past the end sends Stop" );
+	for( bool missing : { false, true } )
+	{
+		core.loadSetText( shortSet );
+		check( eventually( [ & ] { return core.status().message.find( "Loaded " ) == 0; } ), "loads before replacement" );
+		if( missing )
+			core.loadSetFile( "nonexistent-file.trigit" );
+		else
+			core.loadSetText( R"({"format":"TrigIT Set","version":1,"set":{"songs":[{"start":"00:00:00:00"}]}})" );
+		check( eventually( [ & ] { return core.status().message.find( missing ? "Could not read" : "Not a TrigIT Set" ) == 0; } ), "reports a failed replacement" );
+		sendTimecode( sender, core.port(), 0, 0, 0, 2, 1 );
+		check( receive( receiver, 100 ).empty(), "failed replacement cannot leave stale actions live" );
+		sendTimecode( sender, core.port(), 0, 0, 0, 5, 1 );
+		check( receive( receiver, 100 ).empty(), "no stale Stop either" );
+	}
+
+	core.setCues( { { "04:00:00:30", "2" } }, port );
+	check( eventually( [ & ] { return core.status().message.find( "Cue 1:" ) == 0; } ), "rejects frame 30" );
+	core.setCues( { { "04:00:00:00", "2" } }, "abc" );
+	check( eventually( [ & ] { return core.status().message.find( "Cue OSC port" ) == 0; } ), "bad ports cannot silently redirect to 7000" );
+	core.setCues( { { "04:00:00:00", "/start" }, { "04:00:00:00", "/bad 2147483648" }, { "04:00:00:00", "/end" } }, port );
+	check( eventually( [ & ] { return core.status().message == "Loaded the Cues: 1 Songs"; } ), "groups simultaneous Cues" );
+	std::vector< std::string > lines;
+	core.status( &lines );
+	sendTimecode( sender, core.port(), 4, 0, 0, 0, 3 );
+	check( receive( receiver, 500 ) == start && receive( receiver, 500 ) == end && receive( receiver, 100 ).empty(),
+	       "one invalid argument does not drop later Actions or duplicate a send" );
+	core.status( &lines );
+	check( lines.size() == 3 && lines[ 0 ].find( "/start" ) != std::string::npos && lines[ 1 ].find( "not sent" ) != std::string::npos &&
+	           lines[ 2 ].find( "/end" ) != std::string::npos, "logs every simultaneous Action in order" );
+	core.status( &lines );
+	check( lines.empty(), "the next render does not repeat the log" );
+	core.setArmed( false );
+	sendTimecode( sender, core.port(), 0, 0, 0, 0, 3 );
+	sendTimecode( sender, core.port(), 4, 0, 0, 0, 3 );
+	check( receive( receiver, 150 ).empty() && !core.status().armed, "disarm precedes packets that wake the worker" );
+
+#ifndef _WIN32
+	// On Windows SO_REUSEADDR allows the second bind, so this is POSIX only.
+	Socket busy = socket( AF_INET, SOCK_DGRAM, 0 );
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	check( bind( busy, reinterpret_cast< sockaddr* >( &address ), sizeof address ) == 0 &&
+	           getsockname( busy, reinterpret_cast< sockaddr* >( &address ), &length ) == 0, "reserve a port" );
+	trigit::Core retry( ntohs( address.sin_port ) );
+	check( eventually( [ & ] { return retry.status().message.find( "could not be opened" ) != std::string::npos; } ), "reports an unavailable Art-Net port" );
+	close( busy );
+	check( eventually( [ & ] { return retry.port() == ntohs( address.sin_port ); } ), "automatically recovers when port becomes available" );
+	sendTimecode( sender, retry.port(), 1, 1, 0, 0, 2 );
+	sendTimecode( sender, retry.port(), 1, 1, 0, 2, 2 );
+	check( eventually( [ & ] { return retry.status().playhead == "01:01:00:02"; } ), "receives drop-frame timecode after recovery" );
+	close( sender );
+	close( receiver );
+#else
+	closesocket( sender );
+	closesocket( receiver );
+#endif
 
 	std::printf( failures ? "%d FAILED\n" : "all passed\n", failures );
 	return failures ? 1 : 0;

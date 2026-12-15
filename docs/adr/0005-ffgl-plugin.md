@@ -12,6 +12,8 @@ The request: TrigIT inside Resolume as an FFGL plugin, so a show needs no second
 - **Cues are typed into parameters.** FFGL gives a plugin sliders, toggles, text boxes and file choosers, no lists or windows, so the Mac app's Set editor can't be rebuilt there. Sixteen Cues, each a time and a Resolume column (or an OSC message), cover the common show with no file and no other app; `host.lua` turns them into a Set for the unchanged engine. A Set file is still read, for what Cues can't say.
 - **Lua and the FFGL SDK are fetched at build time**, pinned to a commit, not copied into the repository.
 
-## Not known yet
+## Host verification
 
-Nobody has loaded the plugin into Resolume. Unchecked: that Resolume keeps a Composition effect initialised for the whole session; that the `.trigit` file parameter shows a file chooser; that text parameters are comfortable for typing Cue times; whether Resolume's own Art-Net input and the plugin both receive unicast packets on port 6454; fire latency on a real show machine.
+On 2026-12-15, Arena 7.13.2 on Apple silicon loaded the Composition effect, exposed the Set file control and 16 Cue pairs, and launched columns on three layers from loopback Art-Net Timecode. A reopened composition loaded a Set with a Unicode filename and fired its Start and Stop Actions. Cue 16 took precedence and the Set resumed when both fields were cleared. The test used OSC input port 17037 because another application occupied 7000.
+
+Windows host playback, shared unicast reception with Arena's own Art-Net input, and sustained latency on a show network still need measurement.

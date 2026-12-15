@@ -12,7 +12,13 @@ local host = {}
 host.send = function() return false end
 
 local RATES = { [0] = "24", "25", "29.97 DF", "30" }
-local state = { armed = false, names = {}, message = "No Set loaded" }
+-- Monitoring must work even when no file or Cue has been entered yet.
+local state = { engine = engine.new(), armed = false, names = {}, message = "No Set loaded" }
+
+local function report(message)
+    state.message = message
+    if host.log then host.log(message) end
+end
 
 -- The timecode ("hh:mm:ss:ff") and frame rate of an ArtTimeCode packet, as
 -- Sources/TrigITProtocols/ArtNetTimecode.swift reads it; nil for anything else.
@@ -34,18 +40,21 @@ end
 -- The OSC 1.0 packet for a Set's OSC message, as OSCMessage.encoded() in
 -- Sources/TrigITProtocols/OSC.swift; nil and a reason if it can't be encoded.
 function host.osc(message)
-    local address = message and message.address
-    if type(address) ~= "string" or address:sub(1, 1) ~= "/" then return nil, "no OSC address" end
+    local address = type(message) == "table" and message.address
+    if type(address) ~= "string" or not address:match("^/[^%s%z]*$") then return nil, "invalid OSC address" end
+    if message.arguments ~= nil and type(message.arguments) ~= "table" then return nil, "invalid OSC arguments" end
     local tags, values = ",", {}
     for _, argument in ipairs(message.arguments or {}) do
-        if argument.int then
-            tags, values[#values + 1] = tags .. "i", (">i4"):pack(math.floor(argument.int))
-        elseif argument.float then
+        if type(argument) ~= "table" then return nil, "invalid OSC argument" end
+        if type(argument.int) == "number" and math.tointeger(argument.int)
+            and argument.int >= -2147483648 and argument.int <= 2147483647 then
+            tags, values[#values + 1] = tags .. "i", (">i4"):pack(argument.int)
+        elseif type(argument.float) == "number" and math.abs(argument.float) <= 3.4028234663852886e38 then
             tags, values[#values + 1] = tags .. "f", (">f"):pack(argument.float)
-        elseif argument.string then
+        elseif type(argument.string) == "string" and not argument.string:find("%z") then
             tags, values[#values + 1] = tags .. "s", padded(argument.string)
         else
-            return nil, "an OSC argument that is not int, float or string"
+            return nil, "invalid or out-of-range OSC argument"
         end
     end
     return padded(address) .. padded(tags) .. table.concat(values)
@@ -55,15 +64,16 @@ local function send(event)
     local song, action, destination = state.names[event.song] or "?", event.action, event.destination
     local what = ("%s to %s"):format(song, tostring(destination.name))
     if action.type ~= "osc" then
-        state.message = what .. " not sent: the FFGL plugin sends OSC only"
+        report(what .. " not sent: the FFGL plugin sends OSC only")
         return
     end
     local bytes, reason = host.osc(action.osc)
     if bytes and destination.usesOSC == false then bytes, reason = nil, "OSC is off for this Destination" end
-    if bytes and not host.send(tostring(destination.host), destination.port, bytes) then
+    if bytes and (type(destination.port) ~= "number" or not math.tointeger(destination.port)
+        or not host.send(tostring(destination.host), destination.port, bytes)) then
         bytes, reason = nil, "could not send to " .. tostring(destination.host)
     end
-    state.message = bytes and (what .. ": " .. action.osc.address) or (what .. " not sent: " .. reason)
+    report(bytes and (what .. ": " .. action.osc.address) or (what .. " not sent: " .. reason))
 end
 
 local function apply(events)
@@ -71,13 +81,13 @@ local function apply(events)
         if event.kind == "send" then
             send(event)
         elseif event.kind == "missingDestination" then
-            state.message = (state.names[event.song] or "?") .. ": an Action has no Destination"
+            report((state.names[event.song] or "?") .. ": an Action has no Destination")
         elseif event.kind == "currentSongChanged" then
             state.song = event.song
         elseif event.kind == "alertChanged" then
             state.alert = event.alert
         elseif event.kind == "stopped" then
-            state.message = "Timecode stopped"
+            report("Timecode stopped")
         end
     end
 end
@@ -94,9 +104,16 @@ local function install(set, what)
             end
         end
     end
-    if state.engine then state.engine:updateSet(set) else state.engine = engine.new(set, state.armed) end
-    state.message = ("Loaded %s: %d Songs"):format(what, #(set.songs or {}))
-    if skipped > 0 then state.message = state.message .. (", %d Actions are not OSC and will not be sent"):format(skipped) end
+    state.engine:updateSet(set)
+    local message = ("Loaded %s: %d Songs"):format(what, #(set.songs or {}))
+    if skipped > 0 then message = message .. (", %d Actions are not OSC and will not be sent"):format(skipped) end
+    if state.message ~= message then report(message) end
+end
+
+local function validTime(text)
+    if type(text) ~= "string" then return false end
+    local h, m, s, f = text:match("^(%d%d):(%d%d):(%d%d):(%d%d)$")
+    return h and tonumber(h) < 24 and tonumber(m) < 60 and tonumber(s) < 60 and tonumber(f) < 30
 end
 
 -- The last timecode before `start`, as a string that sorts just below it.
@@ -132,11 +149,12 @@ end
 local function cueSet()
     local byStart, starts, problem = {}, {}, nil
     for index, cue in ipairs(state.cues or {}) do
-        local time, target = cue.time:gsub("%s", ""):gsub(";", ":"), cue.target:match("^%s*(.-)%s*$")
+        local time, target = cue.time:match("^%s*(.-)%s*$"):gsub("[;.]", ":"), cue.target:match("^%s*(.-)%s*$")
         if time ~= "" or target ~= "" then
-            local h, m, s = time:match("^(%d%d):(%d%d):(%d%d):%d%d$")
             local message = cueMessage(target)
-            if not h or tonumber(h) > 23 or tonumber(m) > 59 or tonumber(s) > 59 then
+            if not state.cuePort or state.cuePort < 1 or state.cuePort > 65535 then
+                return nil, "Cue OSC port must be 1 to 65535"
+            elseif not validTime(time) then
                 problem = problem or ("Cue %d: the time must be hh:mm:ss:ff"):format(index)
             elseif not message then
                 problem = problem or ("Cue %d: give a column number or an OSC address"):format(index)
@@ -168,55 +186,80 @@ local function rebuild()
     local set, problem = cueSet()
     if set then
         install(set, "the Cues")
-    elseif state.fileSet then
+    elseif not problem and state.fileSet then
         install(state.fileSet, tostring(state.fileSet.name))
     else
-        if state.engine then state.engine:updateSet({}) end
-        state.message = "No Set loaded"
+        state.names = {}
+        state.engine:updateSet({})
+        local message = state.fileError or "No Set loaded"
+        if not problem and state.message ~= message then report(message) end
     end
-    if problem then state.message = problem end
+    if problem then report(problem) end
 end
 
--- Loads the text of a .trigit file. Returns whether it is a Set.
-function host.load(text)
-    local ok, document = pcall(json.decode, text)
-    if not ok or type(document) ~= "table" or document.format ~= "TrigIT Set" or type(document.set) ~= "table" then
-        state.message = "Not a TrigIT Set file"
-        return false
+-- Validate the shapes the engine relies on before replacing its live Set.
+-- A bad file must never leave the previous file's Actions armed.
+local function readSet(text)
+    local document = json.decode(text)
+    assert(document.format == "TrigIT Set" and document.version == 1)
+    local set = document.set
+    if set.songs == nil then set.songs = {} end
+    if set.destinations == nil then set.destinations = {} end
+    assert(type(set.songs) == "table" and type(set.destinations) == "table")
+    assert(set.stopTime == nil or type(set.stopTime) == "number")
+    for _, destination in ipairs(set.destinations) do
+        assert(type(destination) == "table" and destination.id)
     end
-    state.fileSet = document.set
+    for _, song in ipairs(set.songs) do
+        assert(type(song) == "table" and song.id)
+        if song.name == nil then song.name = "" end
+        assert(type(song.name) == "string")
+        if song.start or song["end"] then assert(validTime(song.start) and validTime(song["end"])) end
+        for _, list in ipairs({ song.startActions or {}, song.stopActions or {} }) do
+            assert(type(list) == "table")
+            for _, action in ipairs(list) do assert(type(action) == "table") end
+        end
+    end
+    return set
+end
+
+function host.load(text, errorMessage)
+    state.fileSet, state.fileError = nil, errorMessage
+    if text then
+        local ok, set = pcall(readSet, text)
+        if ok then state.fileSet = set else state.fileError = "Not a TrigIT Set file" end
+    end
     rebuild()
-    return true
 end
 
 -- The Cue parameters: lists of times and targets, and Resolume's OSC port.
 function host.setCues(times, targets, port)
-    state.cues, state.cuePort = {}, math.tointeger(tonumber(port)) or 7000
+    state.cues, state.cuePort = {}, math.tointeger(tonumber(port))
     for index, time in ipairs(times) do state.cues[index] = { time = time, target = targets[index] or "" } end
     rebuild()
 end
 
 function host.setArmed(armed)
     state.armed = armed
-    if state.engine then apply(state.engine:setArmed(armed)) end
+    apply(state.engine:setArmed(armed))
 end
 
 -- One UDP payload from the Art-Net port, received at `now` (seconds, monotonic).
 function host.packet(bytes, now)
     local position, rate = host.artTimecode(bytes)
-    if position and state.engine then
+    if position then
         apply(state.engine:handle({ timecode = position, frameRate = rate, timestamp = now }))
     end
 end
 
 function host.tick(now)
-    if state.engine then apply(state.engine:tick(now)) end
+    apply(state.engine:tick(now))
 end
 
 -- Playhead, current Song's name, armed, alert, last message.
 function host.status()
     local running = state.engine
-    return running and running.playhead or "", state.song and state.names[state.song] or "",
+    return running.playhead or "", state.song and state.names[state.song] or "",
         state.armed, state.alert or "", state.message
 end
 

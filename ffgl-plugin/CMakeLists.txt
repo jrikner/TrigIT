@@ -3,7 +3,7 @@
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
 #   ctest --test-dir build -C Release --output-on-failure
 cmake_minimum_required(VERSION 3.20)
-project(TrigITFFGL VERSION 0.1.0 LANGUAGES C CXX)
+project(TrigITFFGL VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,10 +57,12 @@ if (APPLE OR WIN32)
     FetchContent_Declare(ffgl
         GIT_REPOSITORY https://github.com/resolume/ffgl.git
         GIT_TAG        5b6e07840277df9ec35a228b9eb067636316350f
+        SOURCE_SUBDIR  source/lib # Use the SDK sources directly, without its examples.
     )
-    FetchContent_Populate(ffgl)
+    FetchContent_MakeAvailable(ffgl)
 
     add_library(TrigIT MODULE plugin/TrigITFFGL.cpp ${ffgl_SOURCE_DIR}/source/lib/FFGLSDK.cpp)
+    target_compile_definitions(TrigIT PRIVATE TRIGIT_MAJOR=${PROJECT_VERSION_MAJOR} TRIGIT_MINOR=${PROJECT_VERSION_MINOR})
     target_include_directories(TrigIT PRIVATE ${ffgl_SOURCE_DIR}/source/lib)
     target_link_libraries(TrigIT PRIVATE trigit-core)
     if (APPLE)
@@ -74,6 +76,16 @@ if (APPLE OR WIN32)
             MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         )
+        add_custom_command(TARGET TrigIT POST_BUILD
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:TrigIT>"
+            VERBATIM)
+        add_executable(ffgl-test test/ffgl_test.cpp)
+        target_compile_definitions(ffgl-test PRIVATE GL_SILENCE_DEPRECATION)
+        target_include_directories(ffgl-test PRIVATE ${ffgl_SOURCE_DIR}/source/lib)
+        target_link_libraries(ffgl-test PRIVATE "-framework OpenGL")
+        add_dependencies(ffgl-test TrigIT)
+        add_test(NAME ffgl COMMAND ffgl-test "$<TARGET_FILE:TrigIT>" "${CMAKE_CURRENT_SOURCE_DIR}/../ma3-plugin/spec/fixtures/example.trigit")
+        set_tests_properties(ffgl PROPERTIES SKIP_RETURN_CODE 77)
     else()
         set(GLEW ${ffgl_SOURCE_DIR}/deps/glew-2.1.0)
         target_compile_definitions(TrigIT PRIVATE GLEW_STATIC NOMINMAX WIN32_LEAN_AND_MEAN)

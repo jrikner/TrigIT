@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -25,7 +26,7 @@ static void closeSocket( Socket s ) { closesocket( s ); }
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int Socket;
@@ -52,6 +53,7 @@ struct Core::Impl
 {
 	mutable std::mutex mutex;//Guards everything the host's threads share with ours.
 	Status status;
+	std::vector< std::string > log;
 	std::string pendingText, pendingPath, pendingCuePort;
 	std::vector< std::pair< std::string, std::string > > pendingCues;
 	bool hasPendingCues = false;
@@ -62,6 +64,9 @@ struct Core::Impl
 	//Our thread's own.
 	lua_State* lua = nullptr;
 	Socket input = NO_SOCKET, output = NO_SOCKET;
+#ifdef _WIN32
+	bool winsock = false;
+#endif
 	std::thread thread;
 	std::string notice;//A problem of ours to show instead of the engine's last message.
 
@@ -74,6 +79,17 @@ struct Core::Impl
 	{
 		std::lock_guard< std::mutex > lock( mutex );
 		status.message = message;
+		// The host may not be drawing (and draining the Fire Log) for a while.
+		if( log.size() == 256 )
+			log.erase( log.begin() );
+		log.push_back( message );
+	}
+
+	static int logMessage( lua_State* L )
+	{
+		auto* self = static_cast< Impl* >( lua_touserdata( L, lua_upvalueindex( 1 ) ) );
+		self->say( luaL_checkstring( L, 1 ) );
+		return 0;
 	}
 
 	/// host.send(address, port, bytes): one UDP datagram; true if it went out.
@@ -104,6 +120,7 @@ struct Core::Impl
 		luaL_requiref( lua, LUA_STRLIBNAME, luaopen_string, 1 );
 		luaL_requiref( lua, LUA_TABLIBNAME, luaopen_table, 1 );
 		luaL_requiref( lua, LUA_MATHLIBNAME, luaopen_math, 1 );
+		luaL_requiref( lua, LUA_UTF8LIBNAME, luaopen_utf8, 1 );
 		lua_settop( lua, 0 );
 
 		if( luaL_loadbuffer( lua, bootstrap, sizeof bootstrap - 1, "=bootstrap" ) != LUA_OK )
@@ -122,6 +139,9 @@ struct Core::Impl
 		lua_pushlightuserdata( lua, this );
 		lua_pushcclosure( lua, &Impl::send, 1 );
 		lua_setfield( lua, -2, "send" );
+		lua_pushlightuserdata( lua, this );
+		lua_pushcclosure( lua, &Impl::logMessage, 1 );
+		lua_setfield( lua, -2, "log" );
 		lua_pop( lua, 1 );
 		return true;
 	}
@@ -138,22 +158,29 @@ struct Core::Impl
 			return true;
 		const char* error = lua_tostring( lua, -1 );
 		notice = std::string( "TrigIT error: " ) + ( error ? error : "?" );
+		say( notice );
 		lua_pop( lua, 1 );
 		return false;
 	}
 
-	void openSockets( uint16_t port )
+	void openOutput()
 	{
 #ifdef _WIN32
 		WSADATA data;
-		WSAStartup( MAKEWORD( 2, 2 ), &data );
+		winsock = WSAStartup( MAKEWORD( 2, 2 ), &data ) == 0;
+		if( !winsock )
+			return;
 #endif
 		int yes = 1;
 		output  = socket( AF_INET, SOCK_DGRAM, 0 );
 		if( output != NO_SOCKET )
 			setsockopt( output, SOL_SOCKET, SO_BROADCAST, reinterpret_cast< const char* >( &yes ), sizeof yes );
+	}
 
+	void openInput( uint16_t port )
+	{
 		//Share the Art-Net port: the host or other software may listen on it too.
+		int yes = 1;
 		input = socket( AF_INET, SOCK_DGRAM, 0 );
 		if( input == NO_SOCKET )
 			return;
@@ -191,20 +218,35 @@ struct Core::Impl
 			cuePort.swap( pendingCuePort );
 			hasPendingText = hasPendingPath = hasPendingArmed = hasPendingCues = false;
 		}
-		if( loadText || loadPath )
+		if( loadText || loadPath || setCues )
 			notice.clear();
-		if( loadPath )
+		if( loadText || loadPath )
 		{
-			std::ifstream file( path, std::ios::binary );
-			std::stringstream contents;
-			contents << file.rdbuf();
-			if( file )
-				text = contents.str(), loadText = true;
-			else
-				notice = "Could not read " + path;
+			std::string error;
+			if( loadPath && !path.empty() )
+			{
+				try
+				{
+					std::ifstream file( std::filesystem::u8path( path ), std::ios::binary );
+					std::stringstream contents;
+					if( file && ( contents << file.rdbuf() ) && !file.bad() )
+						text = contents.str(), loadText = true;
+				}
+				catch( const std::exception& ) {} // Invalid file name or read failure.
+				if( !loadText )
+					error = "Could not read " + path;
+			}
+			call( "load", 0, [ & ] {
+				if( loadText )
+					lua_pushlstring( lua, text.data(), text.size() );
+				else
+					lua_pushnil( lua );
+				if( error.empty() )
+					return 1;
+				lua_pushstring( lua, error.c_str() );
+				return 2;
+			} );
 		}
-		if( loadText && call( "load", 1, [ & ] { lua_pushlstring( lua, text.data(), text.size() ); return 1; } ) )
-			lua_pop( lua, 1 );
 		if( setCues )
 			call( "setCues", 0, [ & ] {
 				lua_createtable( lua, int( cues.size() ), 0 );
@@ -231,7 +273,7 @@ struct Core::Impl
 		next.playhead = lua_tostring( lua, -5 );
 		next.song     = lua_tostring( lua, -4 );
 		next.armed    = lua_toboolean( lua, -3 ) != 0;
-		next.alert    = lua_tostring( lua, -2 );
+		next.alert    = input == NO_SOCKET ? "portUnavailable" : lua_tostring( lua, -2 );
 		next.message  = notice.empty() ? lua_tostring( lua, -1 ) : notice;
 		lua_pop( lua, 5 );
 		std::lock_guard< std::mutex > lock( mutex );
@@ -240,40 +282,67 @@ struct Core::Impl
 
 	void run( uint16_t port )
 	{
-		openSockets( port );
+		openOutput();
+		openInput( port );
 		if( !startLua() )
 		{
 			const char* error = lua ? lua_tostring( lua, -1 ) : nullptr;
 			say( std::string( "TrigIT could not start: " ) + ( error ? error : "out of memory" ) );
 			return;
 		}
-		bool listening = input != NO_SOCKET;
+		const auto portError = "Art-Net port " + std::to_string( port ) + " could not be opened";
+		if( input == NO_SOCKET )
+			say( portError );
 		char buffer[ 1500 ];
+		double nextTick = now();
+		double retryAt = nextTick + 1.0;
 		while( running )
 		{
-			applyPending();
-			bool received = false;
-			if( listening )
+			int size = 0;
+			if( input != NO_SOCKET )
 			{
+#ifdef _WIN32
 				fd_set set;
 				FD_ZERO( &set );
 				FD_SET( input, &set );
 				timeval timeout{ 0, TICK_MILLISECONDS * 1000 };
-				if( select( static_cast< int >( input ) + 1, &set, nullptr, nullptr, &timeout ) > 0 )
-				{
-					int size = static_cast< int >( recv( input, buffer, sizeof buffer, 0 ) );
-					double at = now();
-					received  = size > 0;
-					if( received )
-						call( "packet", 0, [ & ] { lua_pushlstring( lua, buffer, size ); lua_pushnumber( lua, at ); return 2; } );
-				}
+				if( select( 0, &set, nullptr, nullptr, &timeout ) > 0 )
+#else
+				// Media hosts can have more open files than FD_SETSIZE.
+				pollfd fd{ input, POLLIN, 0 };
+				if( poll( &fd, 1, TICK_MILLISECONDS ) > 0 && ( fd.revents & POLLIN ) )
+#endif
+					size = static_cast< int >( recv( input, buffer, sizeof buffer, 0 ) );
 			}
 			else
 				std::this_thread::sleep_for( std::chrono::milliseconds( TICK_MILLISECONDS ) );
-			if( !received )
-				call( "tick", 0, [ & ] { lua_pushnumber( lua, now() ); return 1; } );
-			if( !listening && notice.empty() )
-				notice = "Art-Net port " + std::to_string( port ) + " could not be opened";
+			if( !running )
+				break;
+			// A Disarm or file clear while waiting must precede this packet.
+			applyPending();
+			const double at = now();
+			// DMX packets can keep this socket continuously readable.
+			if( at >= nextTick )
+			{
+				call( "tick", 0, [ & ] { lua_pushnumber( lua, at ); return 1; } );
+				nextTick = at + TICK_MILLISECONDS / 1000.0;
+			}
+			if( size > 0 )
+				call( "packet", 0, [ & ] { lua_pushlstring( lua, buffer, size ); lua_pushnumber( lua, at ); return 2; } );
+			if( input == NO_SOCKET )
+			{
+				notice = portError;
+				if( at >= retryAt )
+				{
+					retryAt = at + 1.0;
+					openInput( port );
+					if( input != NO_SOCKET )
+					{
+						notice.clear();
+						say( "Listening on Art-Net port " + std::to_string( port ) );
+					}
+				}
+			}
 			publishStatus();
 		}
 	}
@@ -306,18 +375,24 @@ Core::~Core()
 		closeSocket( impl->input );
 	if( impl->output != NO_SOCKET )
 		closeSocket( impl->output );
+#ifdef _WIN32
+	if( impl->winsock )
+		WSACleanup();
+#endif
 }
 
 void Core::loadSetFile( const std::string& path )
 {
 	std::lock_guard< std::mutex > lock( impl->mutex );
 	impl->pendingPath = path, impl->hasPendingPath = true;
+	impl->hasPendingText = false;
 }
 
 void Core::loadSetText( const std::string& json )
 {
 	std::lock_guard< std::mutex > lock( impl->mutex );
 	impl->pendingText = json, impl->hasPendingText = true;
+	impl->hasPendingPath = false;
 }
 
 void Core::setCues( const std::vector< std::pair< std::string, std::string > >& cues, const std::string& oscPort )
@@ -332,9 +407,14 @@ void Core::setArmed( bool armed )
 	impl->pendingArmed = armed, impl->hasPendingArmed = true;
 }
 
-Status Core::status() const
+Status Core::status( std::vector< std::string >* log ) const
 {
 	std::lock_guard< std::mutex > lock( impl->mutex );
+	if( log )
+	{
+		log->clear();
+		log->swap( impl->log );
+	}
 	return impl->status;
 }
 

@@ -45,7 +45,8 @@ public:
 	/// are the Set; otherwise the file is.
 	void setCues( const std::vector< std::pair< std::string, std::string > >& cues, const std::string& oscPort );
 
-	Status status() const;
+	/// Optionally drain the pending log lines, including simultaneous Actions.
+	Status status( std::vector< std::string >* log = nullptr ) const;
 	/// The UDP port timecode is followed on, 0 if it could not be opened.
 	uint16_t port() const;
 

@@ -119,8 +119,7 @@ public:
 		}
 		//The engine runs from here until DeInitGL, whether or not frames are drawn.
 		core = trigit::Core::shared();
-		if( !setPath.empty() )
-			core->loadSetFile( setPath );
+		core->loadSetFile( setPath );
 		core->setCues( cues, oscPort );
 		core->setArmed( armed );
 		return CFFGLPlugin::InitGL( vp );
@@ -136,7 +135,7 @@ public:
 
 	FFResult ProcessOpenGL( ProcessOpenGLStruct* pGL ) override
 	{
-		if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
+		if( !pGL || pGL->numInputTextures < 1 || !pGL->inputTextures || !pGL->inputTextures[ 0 ] )
 			return FF_FAIL;
 
 		ScopedShaderBinding shaderBinding( shader.GetGLID() );
@@ -147,13 +146,9 @@ public:
 		shader.Set( "MaxUV", maxCoords.s, maxCoords.t );
 		shader.Set( "show", showTimecode ? 1.0f : 0.0f );
 
-		trigit::Status status = core ? core->status() : trigit::Status();
-		if( status.message != lastMessage )
-		{
-			//Resolume's log is the plugin's Fire Log.
-			lastMessage = status.message;
-			FFGLLog::LogToHost( ( "TrigIT: " + lastMessage ).c_str() );
-		}
+		trigit::Status status = core->status( &log );
+		for( const auto& line : log )
+			FFGLLog::LogToHost( ( "TrigIT: " + line ).c_str() );
 		if( showTimecode )
 		{
 			//"hh:mm:ss:ff" has its digits at 0,1 3,4 6,7 9,10.
@@ -201,13 +196,15 @@ public:
 		if( index == PARAM_SET )
 		{
 			setPath = text;
-			if( core && !setPath.empty() )
+			if( core )
 				core->loadSetFile( setPath );
 			return FF_SUCCESS;
 		}
 		std::string* cue = cueText( index );
 		if( !cue )
 			return FF_FAIL;
+		if( *cue == text )
+			return FF_SUCCESS;
 		*cue = text;
 		if( core )
 			core->setCues( cues, oscPort );
@@ -235,7 +232,8 @@ private:
 	std::vector< std::pair< std::string, std::string > > cues = std::vector< std::pair< std::string, std::string > >( CUE_COUNT );
 	std::string oscPort = "7000";
 	std::shared_ptr< trigit::Core > core;
-	std::string setPath, lastMessage;
+	std::string setPath;
+	std::vector< std::string > log;
 	bool armed = false, showTimecode = false;
 	FFGLShader shader;
 	FFGLScreenQuad quad;
@@ -247,8 +245,8 @@ static CFFGLPluginInfo PluginInfo(
 	"TrigIT",                   // Plugin name
 	2,                          // API major version number
 	1,                          // API minor version number
-	0,                          // Plugin major version number
-	1,                          // Plugin minor version number
+	TRIGIT_MAJOR,               // Plugin major version number
+	TRIGIT_MINOR,               // Plugin minor version number
 	FF_EFFECT,                  // Plugin type
 	"Fires a TrigIT Set's OSC cues from Art-Net Timecode",// Plugin description
 	"TrigIT, GPL-3.0-or-later. https://github.com/jrikner/TrigIT"// About
