@@ -34,6 +34,8 @@ public struct SpikeSession {
         var framesLate: Int?
         var sends = 0
         var failures = 0
+        var skipped = 0
+        var suppressed = 0
     }
 
     struct SourceStats {
@@ -46,13 +48,17 @@ public struct SpikeSession {
 
     public private(set) var engine: ShowEngine
     let startedAt: Double
+    let dryRun: Bool
     private var sources: [TimecodeSourceKind: SourceStats] = [:]
     private(set) var fires: [Fire] = []
+    private(set) var songsFired = 0
     private var latencies: [Double] = []
+    var sentCount: Int { latencies.count }
     private var tickIntervals: [Double] = []
     private var lastTick: Double?
     private(set) var failedSends = 0
-    private var skippedActions = 0
+    private(set) var skippedActions = 0
+    private(set) var suppressedSends = 0
     private var ignoredPackets = 0
     private var dropouts: [Double] = []
     private var stops = 0
@@ -64,9 +70,10 @@ public struct SpikeSession {
     /// The previous reading's timecode, nil after a Stop or before any reading.
     private var lastTimecode: Timecode?
 
-    public init(set: ShowSet, startedAt: Double) {
+    public init(set: ShowSet, startedAt: Double, dryRun: Bool = false) {
         engine = ShowEngine(set: set, armed: true)
         self.startedAt = startedAt
+        self.dryRun = dryRun
     }
 
     /// An Art-Net packet arrived. Anything other than ArtTimeCode is ignored.
@@ -128,16 +135,20 @@ public struct SpikeSession {
         let jumped = events.contains { if case .jumped = $0 { return true } else { return false } }
         let playedOn = lastTimecode != nil && !jumped
         var enteredWithoutFiring: SongID?
+        // An End and the next Start can arrive in the same frame.
+        var fireIndex: Int?
         for event in events {
             switch event {
             case .currentSongChanged(let songID):
                 if firedAndStillIn != songID { firedAndStillIn = nil }
                 enteredWithoutFiring = songID
             case .fired(let songID, _), .ended(let songID, _):
+                fireIndex = nil
                 guard let song = engine.set.songs.first(where: { $0.id == songID }), let reading else { break }
                 let ended: Bool
                 if case .ended = event { ended = true } else { ended = false }
                 if !ended {
+                    songsFired += 1
                     if enteredWithoutFiring == songID { enteredWithoutFiring = nil }
                     if firedAndStillIn == songID {
                         doubleFires += 1
@@ -147,17 +158,25 @@ public struct SpikeSession {
                 }
                 let rate = reading.frameRate
                 let late = playedOn && !ended ? reading.timecode.frameIndex(at: rate) - song.start.frameIndex(at: rate) : nil
+                fireIndex = fires.count
                 fires.append(Fire(time: arrivedAt, songName: song.name, timecode: reading.timecode, ended: ended, framesLate: late))
                 step.notes.append("\(reading.timecode)  \(ended ? "ended" : "fired") \(song.name)\(late.map { $0 > 0 ? " (\($0) frames late)" : "" } ?? "")")
             case .send(let outgoing):
-                guard case .osc(let message) = outgoing.action.message, outgoing.destination.usesOSC, !fires.isEmpty else {
-                    skippedActions += 1
+                guard let fireIndex, case .osc(let message) = outgoing.action.message, outgoing.destination.usesOSC else {
+                    recordSkippedAction(for: fireIndex)
+                    break
+                }
+                // Keep the engine Armed in rehearsal to exercise the exact same
+                // Start and Stop Actions. Never hand a datagram to the sender.
+                if dryRun {
+                    suppressedSends += 1
+                    fires[fireIndex].suppressed += 1
                     break
                 }
                 step.sends.append(Send(bytes: message.encoded(), host: outgoing.destination.host, port: outgoing.destination.port,
-                                       fire: fires.count - 1, arrivedAt: arrivedAt))
+                                       fire: fireIndex, arrivedAt: arrivedAt))
             case .missingDestination:
-                skippedActions += 1
+                recordSkippedAction(for: fireIndex)
             case .dropout(let seconds):
                 dropouts.append(seconds)
                 step.notes.append(String(format: "dropout: no timecode for %.2f s", seconds))
@@ -183,6 +202,12 @@ public struct SpikeSession {
         }
         if let reading { lastTimecode = reading.timecode }
         return step
+    }
+
+    // The engine emits each Action immediately after the corresponding fire or End.
+    private mutating func recordSkippedAction(for index: Int?) {
+        skippedActions += 1
+        if let index { fires[index].skipped += 1 }
     }
 
     // MARK: Report
@@ -225,7 +250,8 @@ public struct SpikeSession {
             "Summary",
             "  Songs fired: \(starts.count) (late: \(lateFires), double: \(doubleFires), missed: \(missedFires))",
             "  Songs ended: \(fires.count - starts.count)",
-            "  OSC sends: \(latencies.count) sent, \(failedSends) failed, \(skippedActions) skipped (MIDI/DMX/missing Destination)",
+            "  OSC sends: \(latencies.count) sent, \(failedSends) failed, \(skippedActions) skipped (MIDI/DMX/disabled or missing Destination)",
+            dryRun ? "  Dry run: \(suppressedSends) OSC send\(suppressedSends == 1 ? "" : "s") suppressed" : "  OSC output: enabled",
             "  Dropouts: \(dropouts.count)\(dropouts.max().map { String(format: " (longest %.2f s)", $0) } ?? ""), Stops: \(stops), source lost: \(sourceLosses)",
             "  Art-Net packets that were not timecode: \(ignoredPackets)",
             "",
@@ -248,8 +274,10 @@ public struct SpikeSession {
         for fire in fires.prefix(shown) {
             let late = fire.framesLate.map { $0 > 0 ? ", \($0) frames late" : ", on time" } ?? ""
             let failed = fire.failures > 0 ? ", \(fire.failures) FAILED" : ""
+            let skipped = fire.skipped > 0 ? ", \(fire.skipped) skipped" : ""
+            let suppressed = fire.suppressed > 0 ? ", \(fire.suppressed) suppressed" : ""
             let at = String(format: "%8.3f s", fire.time - startedAt)
-            lines.append("  \(at)  \(fire.timecode)  \(fire.ended ? "ended" : "fired") \(fire.songName): \(fire.sends) sent\(failed)\(late)")
+            lines.append("  \(at)  \(fire.timecode)  \(fire.ended ? "ended" : "fired") \(fire.songName): \(fire.sends) sent\(failed)\(skipped)\(suppressed)\(late)")
         }
         if fires.count > shown { lines.append("  ... and \(fires.count - shown) more") }
         return lines.joined(separator: "\n") + "\n"

@@ -17,12 +17,14 @@ final class SpikeOptionsTests: XCTestCase {
         XCTAssertNil(options.duration)
         XCTAssertEqual(options.uiPort, 7319)
         XCTAssertFalse(options.noBrowser)
+        XCTAssertFalse(options.dryRun)
     }
 
     func testUIOptions() throws {
-        let options = try SpikeOptions(arguments: ["show.trigit", "--ui-port", "0", "--no-browser"])
+        let options = try SpikeOptions(arguments: ["show.trigit", "--ui-port", "0", "--no-browser", "--dry-run"])
         XCTAssertEqual(options.uiPort, 0)
         XCTAssertTrue(options.noBrowser)
+        XCTAssertTrue(options.dryRun)
     }
 
     func testFirstSourceIsPrimarySecondIsBackup() throws {
@@ -43,6 +45,9 @@ final class SpikeOptionsTests: XCTestCase {
     func testRejectsBadArguments() {
         for arguments in [[], ["a.trigit", "b.trigit"], ["a.trigit", "--source", "mtc"],
                           ["a.trigit", "--source", "ltc", "--source", "ltc"], ["a.trigit", "--ltc-channel", "0"],
+                          ["a.trigit", "--ltc-channel", "4294967296"], ["a.trigit", "--duration", "inf"],
+                          ["a.trigit", "--report", "--dry-run"], ["a.trigit", "--ltc-device", "--no-browser"],
+                          ["a.trigit", "--report", "./A.trigit"],
                           ["a.trigit", "--artnet-port", "70000"], ["a.trigit", "--duration"], ["a.trigit", "--ui-port", "70000"], ["a.trigit", "--bogus"]] {
             XCTAssertThrowsError(try SpikeOptions(arguments: arguments), "\(arguments)")
         }
@@ -111,6 +116,98 @@ final class SpikeSessionTests: XCTestCase {
         var session = SpikeSession(set: set, startedAt: 10)
         _ = play(&session, from: "00:00:59:20", frames: 20, sendError: "unreachable")
         XCTAssertTrue(report(session).contains("OSC sends: 0 sent, 1 failed"))
+        XCTAssertEqual(session.status().sent, 0)
+        XCTAssertEqual(session.status().failedSends, 1)
+        XCTAssertEqual(session.status().recentFires.first?.failed, true)
+    }
+
+    func testDryRunTracksStartAndStopWithoutReturningDatagrams() {
+        var show = set
+        show.songs[0].end = Timecode("00:01:00:02")!
+        show.songs[0].stopActions = intro.startActions
+        var session = SpikeSession(set: show, startedAt: 10, dryRun: true)
+        XCTAssertTrue(play(&session, from: "00:00:59:28", frames: 10).isEmpty)
+        let status = session.status()
+        XCTAssertTrue(status.dryRun)
+        XCTAssertEqual(status.fired, 1)
+        XCTAssertEqual(status.recentFires.map(\.ended), [true, false])
+        XCTAssertEqual(status.suppressed, 2)
+        XCTAssertEqual(status.sent, 0)
+        XCTAssertEqual(status.skipped, 0)
+        XCTAssertTrue(report(session).contains("Dry run: 2 OSC sends suppressed"))
+        XCTAssertTrue(report(session).contains("OSC sends: 0 sent, 0 failed"))
+    }
+
+    func testDisabledAndMissingDestinationsShowAsSkipped() {
+        var show = set
+        show.destinations[0].usesOSC = false
+        show.songs[0].startActions.append(Action(destinationID: DestinationID(), message: .osc(launch)))
+        var session = SpikeSession(set: show, startedAt: 10)
+        XCTAssertTrue(play(&session, from: "00:01:00:00", frames: 5).isEmpty)
+        XCTAssertEqual(session.status().skipped, 2)
+        XCTAssertEqual(session.status().recentFires.first?.skipped, 2)
+        XCTAssertEqual(session.status().sent, 0)
+        XCTAssertTrue(report(session).contains("2 skipped"))
+    }
+
+    func testStatusDistinguishesWaitingLostStoppedAndRecovered() {
+        var session = SpikeSession(set: set, startedAt: 10)
+        XCTAssertNil(session.status().playhead)
+        XCTAssertNil(session.status().alert)
+        _ = session.receiveArtNet(packet("00:01:00:00"), arrivedAt: 10, role: .primary)
+        _ = session.tick(at: 10.4)
+        XCTAssertEqual(session.status().alert, "All timecode lost")
+        _ = session.tick(at: 20)
+        XCTAssertTrue(session.status().stopped)
+        XCTAssertNil(session.status().alert)
+        _ = session.receiveArtNet(packet("00:01:00:01"), arrivedAt: 21, role: .primary)
+        XCTAssertFalse(session.status().stopped)
+        XCTAssertEqual(session.status().fired, 2)
+        XCTAssertEqual(session.status().doubleFires, 0)
+    }
+
+    func testLTCTakesOverAndFiresOnceWhenArtNetStops() throws {
+        // Independent 25 fps libltc recording, 01:00:58:00 through 01:01:00:24.
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../TrigITProtocolsTests/Fixtures/libltc-25fps-01-00-58-00.u8").standardizedFileURL
+        let samples = try Data(contentsOf: url).map { (Float($0) - 128) / 128 }
+        var decoder = LTCDecoder(sampleRate: 48_000)
+        var show = set
+        show.songs[0].start = Timecode("01:01:00:00")!
+        show.songs[0].end = Timecode("01:02:00:00")!
+        var session = SpikeSession(set: show, startedAt: 10)
+        _ = session.receiveArtNet(packet("01:00:58:00"), arrivedAt: 10, role: .primary)
+        let before = session.statusSnapshot(sources: [.artNet, .ltc])
+        var sends: [SpikeSession.Send] = []
+        for frame in decoder.decode(samples) {
+            let start = 10 + Double(frame.startSample) / 48_000
+            let step = session.receiveLTC(frame, startedAt: start, arrivedAt: start + 0.04, role: .backup)
+            sends += step.sends
+        }
+        let after = session.statusSnapshot(sources: [.artNet, .ltc])()
+        XCTAssertEqual(before().input, "Art-Net")
+        XCTAssertEqual(before().fired, 0)
+        XCTAssertEqual(after.following, "backup")
+        XCTAssertEqual(after.input, "LTC")
+        XCTAssertEqual(after.frameRate, "25 fps")
+        XCTAssertEqual(after.fired, 1)
+        XCTAssertEqual(after.recentFires.first?.timecode, "01:01:00:00")
+        XCTAssertEqual(sends.map(\.bytes), [launch.encoded()])
+    }
+
+    func testAdjacentSongsKeepStopAndStartResultsSeparate() {
+        var show = set
+        show.songs[0].end = Timecode("00:01:00:01")!
+        show.songs[0].stopActions = intro.startActions
+        show.songs.append(Song(name: "Next", start: Timecode("00:01:00:02")!, end: intro.end,
+                               startActions: [Action(destinationID: DestinationID(), message: .osc(launch))]))
+        var session = SpikeSession(set: show, startedAt: 10)
+        _ = play(&session, from: "00:00:59:29", frames: 6)
+        let status = session.status()
+        XCTAssertEqual(status.fired, 2)
+        XCTAssertEqual(status.sent, 2)
+        XCTAssertEqual(status.recentFires.map(\.sent), [0, 1, 1])
+        XCTAssertEqual(status.recentFires.map(\.skipped), [1, 0, 0])
     }
 
     func testRestartingAfterAStopFiresAgainButIsNoDoubleFire() {

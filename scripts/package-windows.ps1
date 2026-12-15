@@ -13,4 +13,6 @@ $runtime = Split-Path (where.exe swiftCore.dll | Select-Object -First 1)
 Write-Output "Swift runtime: $runtime"
 Copy-Item "$runtime\*.dll" $out
 Copy-Item docs\windows-spike.md, docs\windows-spike-example.trigit, LICENSE, NOTICE $out
+Copy-Item scripts\Rehearse.cmd $out
+Copy-Item scripts\smoke-windows.ps1 "$out\Test-Preview.ps1"
 Get-ChildItem $out | Format-Table Name, Length

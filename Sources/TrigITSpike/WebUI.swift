@@ -23,13 +23,18 @@ extension SpikeSession {
             public var ended: Bool
             public var framesLate: Int?
             public var failed: Bool
+            public var sent: Int
+            public var skipped: Int
+            public var suppressed: Int
         }
 
         public var set: String
         public var playhead: String?
         public var frameRate: String?
         public var following: String
+        public var input: String?
         public var alert: String?
+        public var signalLost: Bool
         public var stopped: Bool
         public var songs: [SongRow]
         /// Newest first.
@@ -37,36 +42,57 @@ extension SpikeSession {
         public var fired: Int
         public var missed: Int
         public var doubleFires: Int
+        public var dryRun: Bool
+        public var sent: Int
+        public var skipped: Int
+        public var suppressed: Int
         public var failedSends: Int
     }
 
-    public func status() -> Status {
-        let current = engine.currentSongID
-        let alertText: String? = switch engine.alert {
-        case .primaryLostRunningOnBackup: "Primary timecode lost, following the Backup"
-        case .allTimecodeLost: "All timecode lost"
-        case nil: nil
+    /// Only take the snapshot under the session lock. Format timecodes and
+    /// build the Song rows on the HTTP thread after releasing it. Copy the
+    /// last 20 fires so the next fire never has to copy the entire log.
+    public func statusSnapshot(sources: [SpikeOptions.Source] = []) -> () -> Status {
+        let recent = Array(fires.suffix(20))
+        return { [engine, startedAt, songsFired, missedFires, doubleFires, dryRun,
+                  sentCount, skippedActions, suppressedSends, failedSends] in
+            let current = engine.currentSongID
+            let input = engine.liveSource == .primary ? sources.first : sources.dropFirst().first
+            let alertText: String? = switch engine.alert {
+            case .primaryLostRunningOnBackup: "Primary timecode lost, following the Backup"
+            case .allTimecodeLost: "All timecode lost"
+            case nil: nil
+            }
+            return Status(
+                set: engine.set.name,
+                playhead: engine.playhead.map { "\($0)" },
+                frameRate: engine.frameRate.map { "\($0.rawValue) fps" },
+                following: engine.liveSource.rawValue,
+                input: input.map { $0 == .ltc ? "LTC" : "Art-Net" },
+                alert: alertText,
+                signalLost: engine.alert == .allTimecodeLost,
+                stopped: engine.isStopped,
+                songs: engine.set.songs.map {
+                    .init(name: $0.name, start: $0.hasSpan ? "\($0.start)" : nil, end: $0.hasSpan ? "\($0.end)" : nil,
+                          current: $0.id == current)
+                },
+                recentFires: recent.reversed().map {
+                    .init(at: $0.time - startedAt, timecode: "\($0.timecode)", song: $0.songName, ended: $0.ended,
+                          framesLate: $0.framesLate, failed: $0.failures > 0, sent: $0.sends,
+                          skipped: $0.skipped, suppressed: $0.suppressed)
+                },
+                fired: songsFired,
+                missed: missedFires,
+                doubleFires: doubleFires,
+                dryRun: dryRun,
+                sent: sentCount,
+                skipped: skippedActions,
+                suppressed: suppressedSends,
+                failedSends: failedSends)
         }
-        return Status(
-            set: engine.set.name,
-            playhead: engine.playhead.map { "\($0)" },
-            frameRate: engine.frameRate.map { "\($0.rawValue) fps" },
-            following: engine.liveSource.rawValue,
-            alert: alertText,
-            stopped: engine.isStopped,
-            songs: engine.set.songs.map {
-                .init(name: $0.name, start: $0.hasSpan ? "\($0.start)" : nil, end: $0.hasSpan ? "\($0.end)" : nil,
-                      current: $0.id == current)
-            },
-            recentFires: fires.suffix(20).reversed().map {
-                .init(at: $0.time - startedAt, timecode: "\($0.timecode)", song: $0.songName, ended: $0.ended,
-                      framesLate: $0.framesLate, failed: $0.failures > 0)
-            },
-            fired: fires.filter { !$0.ended }.count,
-            missed: missedFires,
-            doubleFires: doubleFires,
-            failedSends: failedSends)
     }
+
+    public func status() -> Status { statusSnapshot()() }
 }
 
 /// Answers one HTTP/1.1 request. The caller owns the socket: it reads the
@@ -108,89 +134,178 @@ public enum WebUI {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TrigIT</title>
     <style>
-      :root { color-scheme: light dark; --bg: #111; --fg: #eee; --dim: #888; --line: #2a2a2a; --accent: #2fbf71; --warn: #e5a50a; --bad: #e5484d; }
-      @media (prefers-color-scheme: light) { :root { --bg: #fafafa; --fg: #111; --dim: #666; --line: #ddd; } }
+      :root {
+        color-scheme: light dark;
+        --bg: #141516; --fg: #f5f6f7; --dim: #adb1b7; --line: #36393c;
+        --ok: #58df9d; --warn: #ffbc57; --bad: #ff7779;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: light) {
+        :root { --bg: #fafafa; --fg: #17191c; --dim: #575d65; --line: #d7d9de;
+                --ok: #087448; --warn: #915100; --bad: #be2431; }
+      }
       * { box-sizing: border-box; }
-      body { margin: 0; font: 15px/1.4 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
-      header { display: flex; align-items: baseline; gap: 1rem; padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); }
-      header h1 { font-size: 1rem; margin: 0; }
-      header .set { color: var(--dim); }
-      header .source { margin-left: auto; color: var(--dim); }
-      #alert { display: none; padding: .75rem 1.5rem; background: var(--bad); color: #fff; font-weight: 600; }
-      main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.5rem; padding: 1.5rem; }
-      @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
-      #playhead { font: 600 clamp(2.5rem, 8vw, 5rem)/1 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
-      #playhead.waiting { color: var(--dim); }
-      #rate { color: var(--dim); margin-top: .25rem; }
-      #counts { display: flex; gap: 1.5rem; margin-top: 1.5rem; }
-      #counts div { color: var(--dim); font-size: .85rem; }
-      #counts b { display: block; color: var(--fg); font-size: 1.4rem; font-variant-numeric: tabular-nums; }
-      #counts b.bad { color: var(--bad); }
-      h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 .5rem; }
+      body { margin: 0; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+      header, main { width: min(100% - 2rem, 84rem); margin: auto; }
+      header { display: flex; align-items: center; gap: .75rem; padding: 1rem 0; border-bottom: 1px solid var(--line); }
+      h1 { font-size: 1.15rem; margin: 0; letter-spacing: -.04em; }
+      #set { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); }
+      #mode { margin-left: auto; flex-shrink: 0; font-weight: 650; }
+      #alert:not(:empty) { padding: .8rem 1rem; text-align: center; color: white; background: #ad1d2b; font-weight: 600; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; padding: 2rem 0; }
+      #monitor { container-type: inline-size; }
+      #playhead { font: bold 6vw/1.2 var(--mono); font-size: 14cqw; letter-spacing: -.02em; }
+      #signal { display: flex; justify-content: space-between; gap: .5rem; color: var(--dim); font-size: .9rem; }
+      #source { text-transform: capitalize; }
+      #current { font-size: clamp(1.35rem, 5cqw, 2rem); font-weight: 650; margin: .25rem 0 1.5rem; overflow-wrap: anywhere; }
+      #counts { border-block: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, 1fr);
+                gap: .8rem; padding: 1rem 0; color: var(--dim); font-size: .85rem; }
+      #counts b { display: block; color: var(--fg); font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+      h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 .5rem; }
+      section + section { margin-top: 2rem; }
       table { width: 100%; border-collapse: collapse; }
-      td { padding: .4rem .5rem; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-      td.tc { font-family: ui-monospace, Consolas, monospace; color: var(--dim); white-space: nowrap; }
-      tr.current td { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-      tr.current td:first-child { box-shadow: inset 3px 0 var(--accent); }
-      .late { color: var(--warn); } .failed { color: var(--bad); }
-      section + section { margin-top: 1.5rem; }
-      #offline { display: none; color: var(--bad); }
+      td { padding: .65rem .5rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+      td.tc { font: .9rem var(--mono); white-space: nowrap; overflow-wrap: normal; }
+      .end::before { content: " – "; }
+      td:last-child { text-align: right; }
+      tr.current { font-weight: 600; background: color-mix(in srgb, currentColor 9%, transparent); }
+      tr.current td:first-child { box-shadow: inset 3px 0 currentColor; }
+      .dim, .tc { color: var(--dim); }
+      .ok { color: var(--ok); }
+      .warn, #counts .warn { color: var(--warn); }
+      .bad, #counts .bad { color: var(--bad); }
+      @media (max-width: 860px) {
+        main { grid-template-columns: minmax(0, 1fr); padding: 1.25rem 0; gap: 1.5rem; }
+        #playhead { font-size: min(14cqw, 5rem); }
+      }
+      @media (max-width: 520px) {
+        header { flex-wrap: wrap; }
+        #set { order: 3; width: 100%; }
+        td { padding: .6rem .25rem; font-size: .88rem; }
+        td.tc { font-size: .78rem; line-height: 1.45; }
+        .end { display: block; }
+        .end::before { content: ""; }
+      }
     </style>
     </head>
     <body>
-    <header><h1>TrigIT</h1><span class="set" id="set"></span><span id="offline">Not connected to TrigIT</span><span class="source" id="source"></span></header>
+    <header><h1>TrigIT</h1><span id="set"></span><span id="mode">Connecting…</span></header>
     <div id="alert" role="alert"></div>
     <main>
-      <div>
-        <div id="playhead" class="waiting">--:--:--:--</div>
-        <div id="rate">No timecode yet</div>
+      <div id="monitor">
+        <div id="signal"><strong id="rate">Waiting for timecode</strong><span id="source"></span></div>
+        <div id="playhead" class="dim">--:--:--:--</div>
+        <div id="current">—</div>
         <div id="counts">
-          <div><b id="fired">0</b>fired</div>
-          <div><b id="missed">0</b>missed</div>
-          <div><b id="double">0</b>double</div>
-          <div><b id="failed">0</b>failed sends</div>
+          <div><b id="fired">0</b>Fired</div>
+          <div><b id="missed">0</b>Missed</div>
+          <div><b id="double">0</b>Double fires</div>
+          <div><b id="sent">0</b><span id="sendLabel">OSC sent</span></div>
+          <div><b id="skipped">0</b>Skipped</div>
+          <div><b id="failed">0</b>Failed sends</div>
         </div>
       </div>
       <div>
-        <section><h2>Songs</h2><table><tbody id="songs"></tbody></table></section>
-        <section><h2>Recent fires</h2><table><tbody id="fires"></tbody></table></section>
+        <section><h2>Songs</h2><table aria-label="Songs"><tbody id="songs"></tbody></table></section>
+        <section><h2>Recent fires</h2><table aria-label="Recent fires"><tbody id="fires"></tbody></table></section>
       </div>
     </main>
     <script>
     const $ = id => document.getElementById(id);
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-    let last = "";
+    function show(id, text, style = "") {
+      const el = $(id);
+      if (el.textContent !== String(text)) el.textContent = text;
+      if (el.className !== style) el.className = style;
+    }
+    function cell(row, text, style = "") {
+      const td = row.insertCell();
+      td.textContent = text;
+      td.className = style;
+      return td;
+    }
+    function renderSongs(songs) {
+      const table = $("songs");
+      table.replaceChildren();
+      if (!songs.length) cell(table.insertRow(), "No Songs in this Set", "dim");
+      for (const song of songs) {
+        const row = table.insertRow();
+        if (song.current) {
+          row.className = "current";
+          row.setAttribute("aria-current", "true");
+        }
+        cell(row, song.name);
+        const time = cell(row, song.start || "No timecode", "tc");
+        if (song.start) {
+          const end = document.createElement("span");
+          end.className = "end";
+          end.textContent = song.end;
+          time.append(end);
+        }
+      }
+    }
+    function renderFires(fires) {
+      const table = $("fires");
+      table.replaceChildren();
+      if (!fires.length) cell(table.insertRow(), "None yet", "dim");
+      for (const f of fires) {
+        const row = table.insertRow();
+        cell(row, f.timecode, "tc");
+        cell(row, (f.ended ? "Ended " : "Fired ") + f.song);
+        const notes = [];
+        if (f.sent) notes.push(f.sent + " sent");
+        if (f.suppressed) notes.push(f.suppressed + " suppressed");
+        if (f.skipped) notes.push(f.skipped + " skipped");
+        if (f.framesLate > 0) notes.push(f.framesLate + (f.framesLate === 1 ? " frame late" : " frames late"));
+        if (f.failed) notes.push("Send failed");
+        cell(row, notes.join(" · ") || "—", f.failed ? "bad" : f.skipped || f.framesLate > 0 ? "warn" : "dim");
+      }
+    }
+    let lastSongs, lastFires;
     function render(s) {
-      $("set").textContent = s.set;
-      $("source").textContent = "Following " + s.following;
-      $("playhead").textContent = s.playhead || "--:--:--:--";
-      $("playhead").classList.toggle("waiting", !s.playhead || s.stopped);
-      $("rate").textContent = s.stopped ? "Stopped" : (s.frameRate || "No timecode yet");
-      $("alert").style.display = s.alert ? "block" : "none";
-      $("alert").textContent = s.alert || "";
-      for (const [id, n] of [["fired", s.fired], ["missed", s.missed], ["double", s.doubleFires], ["failed", s.failedSends]]) {
-        $(id).textContent = n;
-        $(id).classList.toggle("bad", id !== "fired" && n > 0);
-      }
-      const songs = JSON.stringify(s.songs);
-      if (songs !== last) {
-        last = songs;
-        $("songs").innerHTML = s.songs.map(r => `<tr class="${r.current ? "current" : ""}"><td>${esc(r.name)}</td><td class="tc">${r.start ? esc(r.start) + " – " + esc(r.end) : ""}</td></tr>`).join("");
-      }
-      $("fires").innerHTML = s.recentFires.length ? s.recentFires.map(f => {
-        const note = f.failed ? `<span class="failed">send failed</span>` : f.framesLate > 0 ? `<span class="late">${f.framesLate} frames late</span>` : "";
-        return `<tr><td class="tc">${esc(f.timecode)}</td><td>${f.ended ? "ended" : "fired"} ${esc(f.song)}</td><td>${note}</td></tr>`;
-      }).join("") : `<tr><td class="tc">None yet</td></tr>`;
+      const current = s.songs.find(song => song.current);
+      const lost = s.signalLost;
+      show("set", s.set);
+      show("mode", s.dryRun ? "Dry run · OSC off" : "OSC enabled", s.dryRun ? "warn" : "bad");
+      show("source", s.following + (s.input ? " · " + s.input : " source"));
+      show("playhead", s.playhead || "--:--:--:--", lost ? "bad" : s.stopped || !s.playhead ? "dim" : current ? "ok" : "warn");
+      show("rate", lost ? "Signal lost" : s.stopped ? "Stopped" : s.frameRate || "Waiting for timecode");
+      show("current", current ? current.name : s.playhead ? "Between Songs" : "—");
+      show("alert", s.alert || "");
+      show("fired", s.fired);
+      show("missed", s.missed, s.missed ? "bad" : "");
+      show("double", s.doubleFires, s.doubleFires ? "bad" : "");
+      show("sent", s.dryRun ? s.suppressed : s.sent);
+      show("sendLabel", s.dryRun ? "OSC suppressed" : "OSC sent");
+      show("skipped", s.skipped, s.skipped ? "warn" : "");
+      show("failed", s.failedSends, s.failedSends ? "bad" : "");
+      const songs = JSON.stringify(s.songs), fires = JSON.stringify(s.recentFires);
+      if (songs !== lastSongs) renderSongs(s.songs);
+      if (fires !== lastFires) renderFires(s.recentFires);
+      lastSongs = songs;
+      lastFires = fires;
     }
     async function poll() {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
       try {
-        const r = await fetch("/status", {cache: "no-store"});
+        const r = await fetch("/status", {cache: "no-store", signal: controller.signal});
+        if (!r.ok) throw new Error();
         render(await r.json());
-        $("offline").style.display = "none";
       } catch {
-        $("offline").style.display = "inline";
+        show("alert", "Not connected to TrigIT. Retrying…");
+        show("mode", "Offline", "bad");
+        show("source", "");
+        show("rate", "Last known counts and fires");
+        show("playhead", "--:--:--:--", "dim");
+        show("current", "—");
+        const current = $("songs").querySelector(".current");
+        current?.removeAttribute("aria-current");
+        current?.classList.remove("current");
+        lastSongs = undefined;
+      } finally {
+        clearTimeout(timeout);
+        setTimeout(poll, 100);
       }
-      setTimeout(poll, 100);
     }
     poll();
     </script>

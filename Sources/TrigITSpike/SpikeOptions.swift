@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Foundation
+
 /// What the Windows spike was asked to do on its command line.
 ///
 ///     TrigITWindows <set.trigit> [--source artnet|ltc]... [--ltc-device <name>]
 ///                   [--ltc-channel <n>] [--artnet-port <port>] [--report <file>]
-///                   [--duration <seconds>] [--ui-port <port>] [--no-browser]
+///                   [--duration <seconds>] [--ui-port <port>] [--no-browser] [--dry-run]
 ///     TrigITWindows --list-devices
 ///
 /// The first `--source` is the Primary Source, a second one the Backup Source.
@@ -30,10 +32,15 @@ public struct SpikeOptions: Equatable, Sendable {
     public var uiPort: UInt16 = 7319
     /// Don't open the UI in the default browser at start.
     public var noBrowser = false
+    /// Follow the Set and log fires without sending OSC to any Destination.
+    public var dryRun = false
 
     public init() {}
 
     public static let usage = """
+        TrigIT Windows preview
+        Originally created by Jonathan Rikner
+
         Usage:
           TrigITWindows <set.trigit> [options]   follow timecode and fire the Set's OSC Actions
           TrigITWindows --list-devices            list audio inputs for --ltc-device
@@ -47,6 +54,7 @@ public struct SpikeOptions: Equatable, Sendable {
           --duration <seconds>  stop by itself after this long (default: run until Ctrl+C)
           --ui-port <port>      the browser UI at http://127.0.0.1:<port>, 0 for none (default: 7319)
           --no-browser          serve the UI but don't open the browser
+          --dry-run             follow timecode and log fires without sending OSC
         """
 
     public struct ParseError: Error, Equatable, CustomStringConvertible {
@@ -58,7 +66,9 @@ public struct SpikeOptions: Equatable, Sendable {
         var explicitSources: [Source] = []
         var rest = arguments[...]
         func value(for flag: String) throws -> String {
-            guard let value = rest.popFirst() else { throw ParseError(description: "\(flag) needs a value") }
+            guard let value = rest.popFirst(), !value.isEmpty, !value.hasPrefix("--"), value != "-h" else {
+                throw ParseError(description: "\(flag) needs a value")
+            }
             return value
         }
         while let argument = rest.popFirst() {
@@ -74,10 +84,10 @@ public struct SpikeOptions: Equatable, Sendable {
             case "--ltc-device":
                 ltcDevice = try value(for: argument)
             case "--ltc-channel":
-                guard let channel = Int(try value(for: argument)), channel >= 1 else {
-                    throw ParseError(description: "--ltc-channel must be 1 or more")
+                guard let channel = UInt16(try value(for: argument)), channel >= 1 else {
+                    throw ParseError(description: "--ltc-channel must be 1 to 65535")
                 }
-                ltcChannel = channel
+                ltcChannel = Int(channel)
             case "--artnet-port":
                 guard let port = UInt16(try value(for: argument)), port > 0 else {
                     throw ParseError(description: "--artnet-port must be 1 to 65535")
@@ -86,7 +96,7 @@ public struct SpikeOptions: Equatable, Sendable {
             case "--report":
                 reportPath = try value(for: argument)
             case "--duration":
-                guard let seconds = Double(try value(for: argument)), seconds > 0 else {
+                guard let seconds = Double(try value(for: argument)), seconds.isFinite, seconds > 0 else {
                     throw ParseError(description: "--duration must be a positive number of seconds")
                 }
                 duration = seconds
@@ -97,6 +107,8 @@ public struct SpikeOptions: Equatable, Sendable {
                 uiPort = port
             case "--no-browser":
                 noBrowser = true
+            case "--dry-run":
+                dryRun = true
             case "--list-devices":
                 listDevices = true
             case "-h", "--help":
@@ -109,5 +121,10 @@ public struct SpikeOptions: Equatable, Sendable {
         }
         if !explicitSources.isEmpty { sources = explicitSources }
         if setPath == nil, !listDevices { throw ParseError(description: "give the .trigit Set file to follow") }
+        if let setPath, let reportPath,
+           URL(fileURLWithPath: setPath).standardizedFileURL.path.caseInsensitiveCompare(
+            URL(fileURLWithPath: reportPath).standardizedFileURL.path) == .orderedSame {
+            throw ParseError(description: "choose a different --report file to avoid overwriting the Set")
+        }
     }
 }

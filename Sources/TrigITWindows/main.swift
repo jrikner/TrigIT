@@ -51,17 +51,16 @@ func role(of source: SpikeOptions.Source) -> SourceRole? {
 // MARK: Shared state, guarded by `lock`
 
 let lock = NSLock()
-var session = SpikeSession(set: set, startedAt: cwio_now())
 var stopRequested = false
 var ltcPeak: Float = 0
 
 // MARK: Sending
 
 var error = buffer()
-let sender = cwio_udp_sender(&error, Int32(error.count))
-if sender < 0 { fail(string(error)) }
+let sender = options.dryRun ? -1 : cwio_udp_sender(&error, Int32(error.count))
+if !options.dryRun && sender < 0 { fail(string(error)) }
 var addresses: [String: UInt32] = [:]
-for destination in set.destinations where destination.usesOSC && addresses[destination.host] == nil {
+for destination in set.destinations where !options.dryRun && destination.usesOSC && addresses[destination.host] == nil {
     var address: UInt32 = 0
     if cwio_udp_resolve(destination.host, &address) == 0 {
         addresses[destination.host] = address
@@ -70,9 +69,21 @@ for destination in set.destinations where destination.usesOSC && addresses[desti
     }
 }
 
+// Check the browser port and timer before starting an input. An instance
+// that fails to start must never fire a Song on the way out.
+let listener = options.uiPort == 0 ? -1 : cwio_tcp_listen(options.uiPort, &error, Int32(error.count))
+if options.uiPort != 0 && listener < 0 {
+    fail("browser UI on TCP port \(options.uiPort): \(string(error)) (another --ui-port, or 0 for none)")
+}
+let tickPeriod = 0.01
+guard let timerName = cwio_timer_open(Int32(tickPeriod * 1_000_000)).map({ String(cString: $0) }) else {
+    fail("could not create a timer")
+}
+var session = SpikeSession(set: set, startedAt: cwio_now(), dryRun: options.dryRun)
+
 /// Runs one input through the session under the lock, sends its datagrams
 /// at once, then prints its notes (console output is slow on Windows).
-func run(_ input: (inout SpikeSession) -> SpikeSession.Step) {
+@Sendable func run(_ input: (inout SpikeSession) -> SpikeSession.Step) {
     lock.lock()
     let step = input(&session)
     var failures: [String] = []
@@ -98,13 +109,14 @@ func run(_ input: (inout SpikeSession) -> SpikeSession.Step) {
 // MARK: Art-Net Timecode
 
 var sourceLines: [String] = []
+var artNetThread: Thread?
 
 if let artNetRole = role(of: .artNet) {
     var error = buffer()
     let socket = cwio_udp_listen(options.artNetPort, &error, Int32(error.count))
     if socket < 0 { fail("Art-Net on UDP port \(options.artNetPort): \(string(error))") }
     sourceLines.append("Art-Net Timecode on UDP port \(options.artNetPort) (\(artNetRole.rawValue))")
-    let thread = Thread {
+    artNetThread = Thread {
         var packet = [UInt8](repeating: 0, count: 1_500)
         while true {
             let count = packet.withUnsafeMutableBufferPointer { cwio_udp_receive(socket, $0.baseAddress, Int32($0.count)) }
@@ -117,7 +129,6 @@ if let artNetRole = role(of: .artNet) {
             run { $0.receiveArtNet(bytes, arrivedAt: time, role: artNetRole) }
         }
     }
-    thread.start()
 }
 
 // MARK: LTC
@@ -153,13 +164,13 @@ if let role = role(of: .ltc) {
     sourceLines.append("LTC from \"\(string(name))\" channel \(options.ltcChannel), \(Int(sampleRate)) Hz, \(buffers) ms audio buffers (\(role.rawValue))")
 }
 
+// Start receiving only after the optional audio input also opened successfully.
+artNetThread?.start()
+
 // MARK: Browser UI
 
 var uiLine: String?
 if options.uiPort != 0 {
-    var error = buffer()
-    let listener = cwio_tcp_listen(options.uiPort, &error, Int32(error.count))
-    if listener < 0 { fail("browser UI on TCP port \(options.uiPort): \(string(error)) (another --ui-port, or 0 for none)") }
     let url = "http://127.0.0.1:\(options.uiPort)/"
     uiLine = "Browser UI: \(url)"
     // One request at a time: the page polls a few small requests a second.
@@ -175,9 +186,8 @@ if options.uiPort != 0 {
                 cwio_tcp_read_request(connection, $0.baseAddress, Int32($0.count))
             }
             let response = WebUI.respond(to: count > 0 ? Array(request.prefix(Int(count))) : []) {
-                lock.lock()
-                defer { lock.unlock() }
-                return session.status()
+                let snapshot = lock.withLock { session.statusSnapshot(sources: options.sources) }
+                return snapshot()
             }
             response.withUnsafeBufferPointer { cwio_tcp_send_and_close(connection, $0.baseAddress, Int32($0.count)) }
         }
@@ -188,10 +198,6 @@ if options.uiPort != 0 {
 
 // MARK: Clock and report
 
-let tickPeriod = 0.01
-guard let timerName = cwio_timer_open(Int32(tickPeriod * 1_000_000)).map({ String(cString: $0) }) else {
-    fail("could not create a timer")
-}
 cwio_on_interrupt {
     lock.lock()
     stopRequested = true
@@ -199,6 +205,7 @@ cwio_on_interrupt {
 }
 
 print("TrigIT Windows spike: following \(set.name) (\(set.songs.count) Songs)")
+print(options.dryRun ? "Dry run: OSC output disabled" : "OSC output enabled")
 for line in sourceLines { print("  \(line)") }
 print("Timer: \(timerName)")
 if let uiLine { print(uiLine) }

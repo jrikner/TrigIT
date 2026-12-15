@@ -1,11 +1,12 @@
-# Testing the TrigIT Windows spike
+# Testing the TrigIT Windows preview
 
-Thanks for testing! This is not the Windows app yet. It is a small program in a
-command window that listens to timecode, fires a Set's OSC messages at the right
-moments, and measures how well Windows keeps time while doing it. What we learn
-decides how the real Windows app gets built ([issue #1](https://github.com/jrikner/TrigIT/issues/1)).
+Originally created by Jonathan Rikner
 
-It takes about 20 minutes. You need a Windows 10 or 11 PC and at least one of:
+The preview runs in a command window and shows its status in your browser.
+It listens for timecode, fires a Set's OSC messages and measures timing.
+Test reports help guide development of the Windows app ([issue #1](https://github.com/jrikner/TrigIT/issues/1)).
+
+The preview runs on Windows 10 or 11 (x64). You can check it without show equipment in about 20 seconds. For a full rehearsal, allow about 20 minutes and use one or both of these sources.
 
 - **Art-Net Timecode** from something on the network: a lighting console (grandMA, ETC Eos, ChamSys, Avolites), Resolume, Ableton with an Art-Net plug-in, or a timecode generator app.
 - **LTC** (audio timecode) on an audio input: from a playback rig, a timecode generator, or simply an LTC audio file played from a phone or another computer into your line-in or audio interface.
@@ -15,7 +16,23 @@ It takes about 20 minutes. You need a Windows 10 or 11 PC and at least one of:
 1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT-Windows-preview.zip` from the newest release. While the repository is private, you must be signed in to GitHub and have accepted your invitation to it.
 2. Right-click the zip, choose **Extract All…**, and extract it to a folder, for example `C:\TrigIT-Windows`.
 
-The folder holds `TrigITWindows.exe`, the Swift runtime files it needs (the `.dll` files: keep them next to the `.exe`), an example Set `windows-spike-example.trigit`, and this guide.
+Keep the `.dll` files next to `TrigITWindows.exe` in the extracted folder.
+
+### Rehearse without sending OSC
+
+Double-click **Rehearse.cmd** to open the example Set, or drop your own `.trigit` Set onto it. It listens for Art-Net Timecode on UDP port 6454. The browser shows **Dry run · OSC off**. Without timecode the playhead stays at “Waiting for timecode”. Press **Ctrl+C** in the command window to stop and save a report. Closing the browser alone leaves the program running.
+
+For LTC or other command-line options, add `--dry-run` to any playback command below. The program logs Song starts and ends, counts the OSC sends it suppresses and skips Destination lookups. **Playback without this option sends OSC to the Destinations in the Set.**
+
+### Check the package without a timecode source
+
+In PowerShell 7, run this command from the extracted folder.
+
+```powershell
+./Test-Preview.ps1
+```
+
+This sends Art-Net Timecode to the preview on this PC using temporary ports. It checks the browser status, verifies silence in a dry run, and then checks the exact OSC packet sent to a temporary receiver on this PC. It uses a temporary copy of the example and prints both timing reports. It does not test your audio interface or show network.
 
 ## 2. Open a command window in that folder
 
@@ -26,7 +43,7 @@ TrigITWindows.exe --help
 ```
 
 - If Windows says **VCRUNTIME140.dll was not found**, install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) and try again.
-- If SmartScreen says **Windows protected your PC** when you run it, click **More info**, then **Run anyway**. The program is not signed yet.
+- This preview is unsigned. Windows may show a SmartScreen warning. Check the source of the package before running it.
 
 ## 3. Tell it where to send OSC
 
@@ -99,8 +116,13 @@ Add a comment on [issue #1](https://github.com/jrikner/TrigIT/issues/1) and drag
 | `--duration <seconds>` | Stop by itself after this long, instead of waiting for Ctrl+C. |
 | `--ui-port <port>` | The port of the browser page at `http://127.0.0.1:<port>/`; `0` turns the page off. Default: 7319. |
 | `--no-browser` | Serve the page but don't open the browser. |
+| `--dry-run` | Rehearse with OSC disabled. Start and Stop Actions still appear in the report. |
 
-The zip also has `ci-smoke-report.txt`: the report from GitHub's own test run on a cloud Windows machine, for comparison.
+## Reading the status page
+
+The page shows the current Song, timecode, input and Primary or Backup role. **Signal lost** means TrigIT lost timecode. **Offline** means the browser lost contact with TrigIT. It clears the playhead, keeps the last counts and retries automatically.
+
+**Fired** counts Song starts. **OSC sent** counts successful local sends, which cannot confirm delivery to a remote device. **Skipped** counts unsupported Actions and disabled or missing Destinations. A dry run counts eligible OSC sends under **OSC suppressed**. **Failed sends** counts errors reaching the local network stack or resolving a Destination.
 
 ## What the report means
 
