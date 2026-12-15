@@ -31,5 +31,7 @@ with or endorsed by either company.
 
 The FFGL plugin (ffgl-plugin/) is built with Lua (Copyright 1994-2025
 Lua.org, PUC-Rio; MIT license), the FFGL SDK (Copyright 2023 FreeFrame;
-BSD 3-Clause license) and, on Windows, GLEW (Modified BSD and MIT
-licenses). None of their source is in this repository; the build fetches it.
+BSD 3-Clause license), cpp-httplib (Copyright 2017 yhirose, MIT license),
+JSON for Modern C++ (Copyright 2013-2025 Niels Lohmann, MIT license)
+and, on Windows, GLEW (Modified BSD and MIT licenses). The build fetches
+their sources and includes their notices with the plugin.

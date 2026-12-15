@@ -3,15 +3,46 @@
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
 #   ctest --test-dir build -C Release --output-on-failure
 cmake_minimum_required(VERSION 3.20)
-project(TrigITFFGL VERSION 0.2.0 LANGUAGES C CXX)
+project(TrigITFFGL VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>") # no VC++ runtime to install
+if(WIN32)
+    add_compile_definitions(_WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 
 include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
+# Header-only dependencies. Never build their tools, samples or test suites.
+FetchContent_Declare(httplib
+    URL https://codeload.github.com/yhirose/cpp-httplib/tar.gz/1f59c57662156cc07bd7638b68534d90b430dff1
+    URL_HASH SHA256=3ac45e4c76297393eda99822bae1d5c6b8b57c08b0a473911be424a92687a0fa
+    SOURCE_SUBDIR headers-only
+)
+FetchContent_Declare(nlohmann_json
+    URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
+    URL_HASH SHA256=4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187
+    SOURCE_SUBDIR headers-only
+)
+FetchContent_MakeAvailable(httplib nlohmann_json)
+# A plugin cannot change signal handling for the whole host. Listener threads
+# block SIGPIPE locally instead. Keep the upstream checkout untouched.
+file(READ "${httplib_SOURCE_DIR}/httplib.h" HTTP_HEADER)
+string(REPLACE "  signal(SIGPIPE, SIG_IGN);" "  // Handled on TrigIT listener threads." HTTP_HEADER "${HTTP_HEADER}")
+# WSAStartup must run outside the Windows loader lock. Listener owns WSInit.
+string(REPLACE "static WSInit wsinit_;" "// Winsock lifetime is scoped to the TrigIT listener." HTTP_HEADER "${HTTP_HEADER}")
+# A partially uploaded Set must not hold up the host unloading this bundle.
+# Apply the read budget to the body too and interrupt reads during shutdown.
+string(REPLACE "strm.set_max_timeout(0);" "strm.set_max_timeout(read_timeout_msec);" HTTP_HEADER "${HTTP_HEADER}")
+string(REPLACE "strm.set_max_timeout(read_timeout_msec);" "strm.set_max_timeout(read_timeout_msec); strm.set_read_interrupt([this] { return is_stopping(); });" HTTP_HEADER "${HTTP_HEADER}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/httplib.h" CONTENT "${HTTP_HEADER}")
+unset(HTTP_HEADER)
 
 # Lua runs the Show Engine: the same engine.lua the grandMA3 plugin runs.
 FetchContent_Declare(lua
@@ -38,19 +69,49 @@ add_custom_command(
     VERBATIM
 )
 
-add_library(trigit-core STATIC core/TrigITCore.cpp core/TrigITCore.h ${EMBEDDED})
+add_library(trigit-core STATIC core/TrigITCore.cpp core/TrigITCore.h core/Dante.cpp core/Dante.h
+    core/Feedback.cpp core/Feedback.h core/ShowTools.cpp core/ShowTools.h ${EMBEDDED})
 target_include_directories(trigit-core PUBLIC core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_include_directories(trigit-core SYSTEM PRIVATE ${nlohmann_json_SOURCE_DIR}/single_include)
 target_link_libraries(trigit-core PRIVATE lua)
 find_package(Threads REQUIRED)
 target_link_libraries(trigit-core PUBLIC Threads::Threads)
 if (WIN32)
-    target_link_libraries(trigit-core PUBLIC ws2_32)
+    target_link_libraries(trigit-core PUBLIC ws2_32 iphlpapi)
 endif()
+
+set(EMBEDDED_WEB ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedWeb.cpp)
+add_custom_command(
+    OUTPUT ${EMBEDDED_WEB}
+    COMMAND ${CMAKE_COMMAND} -DWEB=${CMAKE_CURRENT_SOURCE_DIR}/web -DOUT=${EMBEDDED_WEB} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/web.cmake
+    DEPENDS web/index.html web/dashboard.css web/dashboard.js cmake/web.cmake
+    VERBATIM
+)
+add_library(trigit-dashboard STATIC core/Dashboard.cpp core/Dashboard.h core/EmbeddedWeb.h ${EMBEDDED_WEB})
+target_include_directories(trigit-dashboard PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(trigit-dashboard PUBLIC trigit-core)
 
 enable_testing()
 add_executable(core-test test/core_test.cpp)
+target_include_directories(core-test SYSTEM PRIVATE ${nlohmann_json_SOURCE_DIR}/single_include)
 target_link_libraries(core-test PRIVATE trigit-core)
 add_test(NAME core COMMAND core-test)
+add_executable(dante-test test/dante_test.cpp)
+target_link_libraries(dante-test PRIVATE trigit-core)
+add_test(NAME dante COMMAND dante-test)
+add_executable(lua-test-host ${lua_SOURCE_DIR}/lua.c)
+target_link_libraries(lua-test-host PRIVATE lua)
+if(UNIX)
+    target_link_libraries(lua-test-host PRIVATE m)
+endif()
+add_test(NAME failover COMMAND lua-test-host "${CMAKE_CURRENT_SOURCE_DIR}/test/failover.lua")
+add_executable(feedback-test test/feedback_test.cpp)
+target_link_libraries(feedback-test PRIVATE trigit-core)
+add_test(NAME feedback COMMAND feedback-test)
+add_executable(dashboard-test test/dashboard_test.cpp)
+target_include_directories(dashboard-test SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated ${nlohmann_json_SOURCE_DIR}/single_include)
+target_link_libraries(dashboard-test PRIVATE trigit-dashboard)
+add_test(NAME dashboard COMMAND dashboard-test)
 
 # The plugin itself needs OpenGL and the FFGL SDK, which has no Linux host.
 if (APPLE OR WIN32)
@@ -61,13 +122,34 @@ if (APPLE OR WIN32)
     )
     FetchContent_MakeAvailable(ffgl)
 
+    # Keep upstream notices with the binaries, even when installed offline.
+    set(NOTICES "${CMAKE_CURRENT_BINARY_DIR}/TrigIT-Notices.txt")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../NOTICE" credits)
+    file(READ "${lua_SOURCE_DIR}/lua.h" lua_header)
+    string(FIND "${lua_header}" "Copyright (C) 1994-2025 Lua.org" license_start REVERSE)
+    string(SUBSTRING "${lua_header}" ${license_start} -1 lua_license)
+    string(FIND "${lua_license}" "\n***" license_end)
+    string(SUBSTRING "${lua_license}" 0 ${license_end} lua_license)
+    string(REPLACE "\n*" "\n" lua_license "${lua_license}")
+    string(APPEND credits "\n\nLua\n${lua_license}\n")
+    set(licenses "${ffgl_SOURCE_DIR}/LICENSE.md" "${httplib_SOURCE_DIR}/LICENSE" "${nlohmann_json_SOURCE_DIR}/LICENSE.MIT")
+    if(WIN32)
+        list(APPEND licenses "${ffgl_SOURCE_DIR}/deps/glew-2.1.0/LICENSE.txt")
+    endif()
+    foreach(license IN LISTS licenses)
+        file(READ "${license}" terms)
+        string(APPEND credits "\n${terms}\n")
+    endforeach()
+    file(GENERATE OUTPUT "${NOTICES}" CONTENT "${credits}")
+
     add_library(TrigIT MODULE plugin/TrigITFFGL.cpp ${ffgl_SOURCE_DIR}/source/lib/FFGLSDK.cpp)
+    set_property(TARGET TrigIT APPEND PROPERTY LINK_DEPENDS "${NOTICES}")
     target_compile_definitions(TrigIT PRIVATE TRIGIT_MAJOR=${PROJECT_VERSION_MAJOR} TRIGIT_MINOR=${PROJECT_VERSION_MINOR})
     target_include_directories(TrigIT PRIVATE ${ffgl_SOURCE_DIR}/source/lib)
-    target_link_libraries(TrigIT PRIVATE trigit-core)
+    target_link_libraries(TrigIT PRIVATE trigit-dashboard)
     if (APPLE)
         target_compile_definitions(TrigIT PRIVATE GL_SILENCE_DEPRECATION)
-        target_link_libraries(TrigIT PRIVATE "-framework OpenGL")
+        target_link_libraries(TrigIT PRIVATE "-framework OpenGL" "-framework CoreServices")
         set_target_properties(TrigIT PROPERTIES
             BUNDLE TRUE
             BUNDLE_EXTENSION bundle
@@ -77,6 +159,8 @@ if (APPLE OR WIN32)
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         )
         add_custom_command(TARGET TrigIT POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:TrigIT>/Contents/Resources"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NOTICES}" "$<TARGET_BUNDLE_DIR:TrigIT>/Contents/Resources/"
             COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:TrigIT>"
             VERBATIM)
         add_executable(ffgl-test test/ffgl_test.cpp)
@@ -90,6 +174,9 @@ if (APPLE OR WIN32)
         set(GLEW ${ffgl_SOURCE_DIR}/deps/glew-2.1.0)
         target_compile_definitions(TrigIT PRIVATE GLEW_STATIC NOMINMAX WIN32_LEAN_AND_MEAN)
         target_include_directories(TrigIT PRIVATE ${GLEW}/include)
-        target_link_libraries(TrigIT PRIVATE ${GLEW}/lib/Release/x64/glew32s.lib opengl32)
+        target_link_libraries(TrigIT PRIVATE ${GLEW}/lib/Release/x64/glew32s.lib opengl32 shell32)
+        add_custom_command(TARGET TrigIT POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NOTICES}" "$<TARGET_FILE_DIR:TrigIT>/"
+            VERBATIM)
     endif()
 endif()

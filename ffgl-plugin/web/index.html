@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e1e1e">
+  <meta name="color-scheme" content="dark">
+  <title>TrigIT for Resolume</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+  <header>
+    <div id="titles">
+      <h1 id="title">Connecting…</h1>
+      <span id="setName"></span>
+    </div>
+    <div class="segmented" role="group" aria-label="Workspace">
+      <button id="show" disabled aria-pressed="false" aria-keyshortcuts="Meta+1">Show</button>
+      <button id="edit" disabled aria-pressed="false" aria-keyshortcuts="Meta+2">Edit</button>
+    </div>
+    <div class="output">
+      <span id="armState" class="sr" role="status">Connecting</span>
+      <button id="mode" hidden></button>
+      <button id="lock" aria-pressed="false" aria-label="Show Lock" disabled><span>Show Lock</span></button>
+      <button id="arm" aria-label="Arm Output" disabled data-icon="disarmed" title="Arm Output">Disarmed</button>
+      <button id="disarm" data-icon="bolt" class="danger" hidden>Disarm</button>
+    </div>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <div id="changes" hidden>
+    <span id="draftState" role="status"></span>
+    <div class="grow"></div>
+    <button id="discard">Discard</button>
+    <button id="apply" class="primary">Apply Set</button>
+  </div>
+  <main>
+    <section id="monitor" aria-label="Show monitor">
+      <div id="readout">
+        <div class="sourceLine"><span id="signal" role="status">Waiting</span><span id="rate"></span></div>
+        <div id="playhead" aria-label="Timecode">--:--:--:--</div>
+        <p>Current Song</p>
+        <h2 id="current">No Song</h2>
+        <progress id="progress" value="0" max="1" aria-label="Song progress"></progress>
+        <div class="timing">
+          <span id="elapsed"></span>
+          <div id="upcoming" hidden><span id="next"></span><span id="countdown"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="sidebar" class="panel">
+      <div class="sideTitle">
+        <h2 id="setTitle"></h2>
+        <span id="source"></span>
+      </div>
+      <nav aria-label="Set editor">
+        <button data-pane="cue" data-icon="list">Songs<span id="songCount"></span></button>
+        <button data-pane="set" data-icon="radio">Destinations<span id="destCount"></span></button>
+        <button data-pane="tools" data-icon="clock">Timecode</button>
+        <button data-pane="log" data-icon="log">Fire Log</button>
+      </nav>
+      <div id="files">
+        <button id="import" data-icon="import" disabled>Import Set…</button>
+        <input type="file" id="file" accept=".trigit,.json,application/json" hidden>
+        <button id="export" data-icon="export" disabled>Export Set…</button>
+        <button id="devices" data-icon="devices" disabled>Devices…</button>
+      </div>
+    </aside>
+
+    <section id="list" aria-label="Song list">
+      <div class="listTitle"><h2>Set</h2><span id="nCues"></span></div>
+      <div id="rows" class="scroll"></div>
+      <div id="empty" class="empty" hidden>
+        <h2>No Songs in this Set</h2>
+        <p id="emptyHint">Add a Song or import a .trigit Set.</p>
+      </div>
+      <div id="songActions">
+        <button id="add" data-icon="plus" disabled>Add Song</button>
+      </div>
+      <div class="transport">
+        <div class="grow">
+          <span id="selectedLabel">Manual Trigger</span>
+          <strong id="selectedName">Select a Song</strong>
+        </div>
+        <button id="go" data-icon="go" disabled>GO</button>
+      </div>
+    </section>
+
+    <section id="inspector" aria-label="Editor">
+      <button id="back" class="quiet" data-icon="back">Songs</button>
+      <div id="editor" class="scroll"></div>
+      <div id="log" class="scroll" hidden></div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="connection"><span id="primary"></span> <strong id="primaryState"></strong></span>
+    <span id="backup" hidden><span id="backupName"></span> <strong id="backupState"></strong></span>
+    <span id="message"></span>
+    <span id="toast" role="status" hidden></span>
+    <span id="fps"></span>
+  </footer>
+  <dialog id="panel" aria-labelledby="heading">
+    <div class="panel-title">
+      <h2 id="heading"></h2>
+      <button aria-label="Close" id="close" class="quiet" data-icon="close"></button>
+    </div>
+    <div id="content"></div>
+  </dialog>
+  <noscript>Enable JavaScript to connect to the TrigIT plugin.</noscript>
+</body>
+</html>

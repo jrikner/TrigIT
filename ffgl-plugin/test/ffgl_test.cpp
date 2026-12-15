@@ -12,11 +12,13 @@
 #include <thread>
 #include <vector>
 
-static bool loaded = false, unloaded = false;
+static bool loaded = false, unloaded = false, serving = false;
 
 static void onLog( char* line )
 {
 	std::puts( line );
+	if( std::strstr( line, "Dashboard http://127.0.0.1:7318/" ) )
+		serving = true;
 	if( std::strstr( line, "Loaded Example Set: 2 Songs" ) )
 		loaded = true;
 	if( loaded && std::strstr( line, "No Set loaded" ) )
@@ -41,7 +43,8 @@ static FFMixed pointer( void* p )
 
 int main( int argc, char** argv )
 {
-	check( argc == 3, "bundle executable and Set fixture arguments" );
+	const bool serve = argc == 4 && !std::strcmp( argv[ 3 ], "--serve" );
+	check( argc == 3 || serve, "bundle executable and Set fixture arguments [--serve]" );
 	void* bundle = dlopen( argv[ 1 ], RTLD_NOW | RTLD_LOCAL );
 	check( bundle != nullptr, bundle ? "" : dlerror() );
 	auto plugin = reinterpret_cast< FF_Main_FuncPtr >( dlsym( bundle, "plugMain" ) );
@@ -51,11 +54,11 @@ int main( int argc, char** argv )
 	auto* info = static_cast< PluginInfoStruct* >( plugin( FF_GET_INFO, {}, nullptr ).PointerValue );
 	check( info && info->PluginType == FF_EFFECT && !std::memcmp( info->PluginUniqueID, "TRIG", 4 ), "effect identity" );
 	check( plugin( FF_INITIALISE_V2, {}, nullptr ).UIntValue == FF_SUCCESS, "initialise" );
-	check( plugin( FF_GET_NUM_PARAMETERS, {}, nullptr ).UIntValue == 36, "parameter count" );
-	for( unsigned i = 0; i < 36; ++i )
+	check( plugin( FF_GET_NUM_PARAMETERS, {}, nullptr ).UIntValue == 37, "parameter count" );
+	for( unsigned i = 0; i < 37; ++i )
 	{
 		auto type = plugin( FF_GET_PARAMETER_TYPE, { i }, nullptr ).UIntValue;
-		check( type == ( i == 0 ? FF_TYPE_FILE : i <= 2 ? FF_TYPE_BOOLEAN : FF_TYPE_TEXT ), "parameter type" );
+		check( type == ( i == 0 ? FF_TYPE_FILE : i <= 2 ? FF_TYPE_BOOLEAN : i == 36 ? FF_TYPE_EVENT : FF_TYPE_TEXT ), "parameter type" );
 	}
 
 	CGLPixelFormatAttribute attributes[] = {
@@ -139,6 +142,35 @@ int main( int argc, char** argv )
 	awaitLog( loaded );
 	setText( 0, empty );
 	awaitLog( unloaded );
+	if( serve )
+	{
+		check( serving, "bound our own dashboard" );
+		std::puts( "Serving empty Set for dashboard tests. Press Enter to close." );
+		std::fflush( stdout );
+		// The integration driver can ask the simulated host to send an
+		// automation value or read back parameter changes independently.
+		char line[ 16 ];
+		while( std::fgets( line, sizeof line, stdin ) && line[ 0 ] != '\n' )
+		{
+			if( line[ 0 ] == '0' || line[ 0 ] == '1' )
+			{
+				float arm = float( line[ 0 ] - '0' );
+				parameter.ParameterNumber = 1;
+				std::memcpy( &parameter.NewParameterValue.UIntValue, &arm, sizeof arm );
+				call( FF_SET_PARAMETER, &parameter );
+			}
+			render();
+			check( input == output, "dashboard leaves video unchanged" );
+			ParamEventStruct events[ 37 ]{};
+			GetParamEventsStruct pending{ 37, events };
+			call( FF_GET_PARAMETER_EVENTS, &pending );
+			bool changed = false;
+			for( unsigned i = 0; i < pending.numEvents; ++i )
+				changed |= events[ i ].ParameterNumber == 1 && ( events[ i ].eventFlags & FF_EVENT_FLAG_VALUE );
+			std::printf( "Host arm=%d changed=%d\n", plugin( FF_GET_PARAMETER, { 1 }, instance ).UIntValue != 0, changed );
+			std::fflush( stdout );
+		}
+	}
 	for( float show : { 1.0f, 0.0f } )
 	{
 		parameter.ParameterNumber = 2;

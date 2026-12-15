@@ -74,7 +74,7 @@ Each release also has `TrigIT-MA3-plugin.zip`: the plugin that runs a Set on a g
 
 ### Resolume plugin (preview)
 
-TrigIT also runs inside Resolume as an FFGL effect. It follows Art-Net Timecode and fires cues typed into the effect or a Set's OSC Actions. Both modes have been tested in Arena 7.13.2 on macOS. See [the plugin's guide](ffgl-plugin/README.md) for setup and testing.
+TrigIT also runs inside Resolume as an FFGL effect. **Open dashboard** gives you a Show view and Set editor in the browser. The plugin follows Art-Net Timecode or LTC in a native Dante multicast flow and sends OSC. It can switch to a backup input, rehearse with output muted and capture column triggers. See [the plugin guide](ffgl-plugin/README.md) for setup, limits and tests.
 
 ### Windows (preview)
 

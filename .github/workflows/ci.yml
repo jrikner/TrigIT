@@ -95,7 +95,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: TrigIT-FFGL-Windows
-          path: ffgl-plugin/build/Release/TrigIT.dll
+          path: |
+            ffgl-plugin/build/Release/TrigIT.dll
+            ffgl-plugin/build/Release/TrigIT-Notices.txt
 
   # Keeps the core portable for the Windows version (#60), and builds the
   # Windows spike for testers (docs/windows-spike.md). Pushes to main and

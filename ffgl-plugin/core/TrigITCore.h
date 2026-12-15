@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TrigIT's Show Engine with its own thread and sockets, for hosting inside
-// another program (the FFGL plugin). It follows Art-Net Timecode on a UDP port
-// and sends the Set's OSC Actions. No OpenGL, no FFGL: testable on its own.
+// another program (the FFGL plugin). It follows Art-Net or native Dante LTC
+// and sends OSC Actions. Tests run without an FFGL host or OpenGL.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -18,6 +18,8 @@ struct Status
 	std::string alert;   //!< A timecode alert, empty if none.
 	std::string message; //!< The last thing that happened, for a log line.
 	bool armed = false;
+	bool rehearsal = false; //!< Follow timecode and log Actions with OSC muted.
+	uint64_t armRevision = 0; //!< New number when the dashboard changes Armed.
 };
 
 class Core
@@ -47,6 +49,11 @@ public:
 
 	/// Optionally drain the pending log lines, including simultaneous Actions.
 	Status status( std::vector< std::string >* log = nullptr ) const;
+	/// JSON snapshots. Reading these never calls Lua or drains the FFGL log.
+	std::string dashboardStatus() const;
+	std::string dashboardSet() const;
+	/// For HTTP worker threads only. Commands run on the engine thread.
+	std::string dashboardCommand( const std::string& json );
 	/// The UDP port timecode is followed on, 0 if it could not be opened.
 	uint16_t port() const;
 
