@@ -36,6 +36,7 @@ var targets: [Target] = [
 #if os(macOS)
 products.append(.executable(name: "TrigIT", targets: ["TrigITApp"]))
 targets.append(.executableTarget(name: "TrigITApp", dependencies: ["TrigITEngine", "TrigITProtocols", "TrigITStorage"]))
+targets.append(.testTarget(name: "TrigITAppTests", dependencies: ["TrigITApp", "TrigITProtocols"]))
 #endif
 
 #if os(Windows)

@@ -13,15 +13,23 @@ enum TimecodeSourceChoice: Hashable, Codable {
     case simulator
     /// LTC on one channel (0-based) of an audio input, remembered by device UID.
     case ltc(deviceUID: String, channel: Int)
+    /// Native multicast LTC. No socket is opened until a flow is chosen.
+    case dante(DanteRoute)
     /// MTC from a MIDI source, remembered by its Core MIDI unique ID.
     case mtc(sourceID: Int32)
     /// Art-Net Timecode on a network interface (BSD name), or on any interface if nil.
     case artNet(interface: String?)
 
+    var danteRoute: DanteRoute? {
+        guard case .dante(let route) = self else { return nil }
+        return route
+    }
+
     var kind: TimecodeSourceKind {
         switch self {
         case .simulator: return .simulator
         case .ltc: return .ltc
+        case .dante: return .dante
         case .mtc: return .mtc
         case .artNet: return .artNet
         }
@@ -117,9 +125,13 @@ final class ShowModel: ObservableObject {
     @Published private(set) var unsentSongID: SongID?
     @Published private(set) var lastFiring: Firing?
     /// The last timecode each source sent, for the Timecode screen's readouts.
-    @Published private(set) var sourceReadings: [SourceRole: Timecode] = [:]
+    @Published private(set) var sourceReadings: [SourceRole: TimecodeReading] = [:]
     /// LTC input peak level, 0...1.
     @Published private(set) var ltcLevel: Float = 0
+    /// nil means no recent audio packets. Zero means the channel is silent.
+    @Published private(set) var danteLevel: Float?
+    @Published private(set) var danteProblem: String?
+    private var lastDantePacket: Double = 0
     /// The Set being opened, while the opening screen shows.
     @Published var openingSetName: String?
     @Published var showingWelcome = false
@@ -162,6 +174,7 @@ final class ShowModel: ObservableObject {
     private let sender = UDPSender()
     private let audioDevices = AudioDeviceList()
     private let ltcInput = LTCAudioInput()
+    private var danteInput: DanteInput?
     private let midiInput = MIDIInput()
     private let midiOutput = MIDIOutput()
     private let dmxStreamer = DMXStreamer()
@@ -199,7 +212,7 @@ final class ShowModel: ObservableObject {
         self.engine = ShowEngine(set: set, armed: false)
         sender.onInterfacesChanged = { [weak self] interfaces in self?.networkInterfacesChanged(interfaces) }
         audioDevices.onChange = { [weak self] in self?.audioDevicesChanged() }
-        ltcInput.onFrame = { [weak self] frame, time in self?.receive(frame, at: time) }
+        ltcInput.onFrame = { [weak self] frame, time in self?.receive(frame, from: .ltc, at: time) }
         audioInputDevices = audioDevices.inputDevices()
         midiInput.onSourcesChanged = { [weak self] in self?.midiSourcesChanged() }
         midiInput.onBytes = { [weak self] bytes, time in self?.receiveMIDI(bytes, at: time) }
@@ -598,12 +611,15 @@ final class ShowModel: ObservableObject {
     /// Chooses the Primary Source. A Backup of the same kind is dropped,
     /// since each kind has one input.
     func selectSource(_ choice: TimecodeSourceChoice) {
+        if choice == source, choice.kind == .dante, danteLevel == nil { updateDante(rebind: true) }
         guard choice != source else { return }
         if choice == .simulator, simulator.isPlaying, !allowSimulatorWhileArmed() { return }
         source = choice
+        sourceReadings[.primary] = nil
         record("Primary Source: \(sourceLabel(choice))")
         if backupSource?.kind == choice.kind {
             backupSource = nil
+            sourceReadings[.backup] = nil
             record("Backup Source: none")
         }
         saveSources()
@@ -612,9 +628,11 @@ final class ShowModel: ObservableObject {
 
     /// Chooses the Backup Source, or none. It must be a different kind than the Primary.
     func selectBackupSource(_ choice: TimecodeSourceChoice?) {
+        if choice == backupSource, choice?.kind == .dante, danteLevel == nil { updateDante(rebind: true) }
         guard choice != backupSource, choice?.kind != source.kind else { return }
         if choice == .simulator, simulator.isPlaying, !allowSimulatorWhileArmed() { return }
         backupSource = choice
+        sourceReadings[.backup] = nil
         record("Backup Source: \(choice.map(sourceLabel) ?? "none")")
         saveSources()
         restartInputs()
@@ -634,7 +652,8 @@ final class ShowModel: ObservableObject {
 
     private func restoreSources() {
         guard let data = UserDefaults.standard.data(forKey: Self.sourcesKey),
-              let saved = try? JSONDecoder().decode(SavedSources.self, from: data) else { return }
+              let saved = try? JSONDecoder().decode(SavedSources.self, from: data),
+              saved.primary.danteRoute?.isValid != false, saved.backup?.danteRoute?.isValid != false else { return }
         source = saved.primary
         backupSource = saved.backup
         noteSourceID = saved.noteSourceID
@@ -659,6 +678,7 @@ final class ShowModel: ObservableObject {
         artNetInput.stop()
         lastFedTimecode = nil
         if choice(of: .ltc) != nil { startLTC() }
+        updateDante()
         if choice(of: .mtc) != nil { startMTC() }
         if choice(of: .artNet) != nil { startArtNet() }
     }
@@ -670,6 +690,8 @@ final class ShowModel: ObservableObject {
         case .ltc(let uid, let channel):
             let name = audioInputDevices.first { $0.uid == uid }?.name ?? "missing device"
             return "LTC: \(name), channel \(channel + 1)"
+        case .dante(let route):
+            return "Dante: \(route.label), channel \(route.channel + 1)"
         case .mtc(let id):
             return "MTC: \(midiSources.first { $0.uniqueID == id }?.name ?? "missing MIDI source")"
         case .artNet(let interface):
@@ -760,11 +782,40 @@ final class ShowModel: ObservableObject {
         }
     }
 
+    private func updateDante(rebind: Bool = false) {
+        let route = choice(of: .dante)?.danteRoute
+        if !rebind, let danteInput, danteInput.route == route { return }
+        danteInput = nil
+        danteProblem = nil
+        danteLevel = nil
+        guard let route else { return }
+        do {
+            danteInput = try DanteInput(route: route, onFrame: { [weak self] frame, time in
+                // After a busy main thread catches up, never replay a queue
+                // of readings the engine would already consider lost.
+                guard let self, self.now - time <= ShowEngine.sourceLossTime else { return }
+                self.receive(frame, from: .dante, at: time)
+            }, onLevel: { [weak self] peak, time in
+                guard let self, self.now - time <= ShowEngine.sourceLossTime else { return }
+                self.lastDantePacket = time
+                self.danteLevel = peak
+            })
+        } catch {
+            danteProblem = error.localizedDescription
+            record("Dante input failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
     private func networkInterfacesChanged(_ interfaces: [NetworkInterfaceInfo]) {
         let names = Set(networkInterfaces.map(\.name))
+        let newNames = Set(interfaces.map(\.name))
         networkInterfaces = interfaces
         // An interface came or went: rebind so a replugged cable is picked up again.
-        if choice(of: .artNet) != nil, names != Set(interfaces.map(\.name)) { startArtNet() }
+        if choice(of: .artNet) != nil, names != newNames { startArtNet() }
+        if let route = choice(of: .dante)?.danteRoute {
+            let changed = route.interface.map { names.contains($0) != newNames.contains($0) } ?? (names != newNames)
+            if danteInput == nil || changed { updateDante(rebind: true) }
+        }
     }
 
     private func audioDevicesChanged() {
@@ -776,11 +827,11 @@ final class ShowModel: ObservableObject {
         }
     }
 
-    private func receive(_ frame: LTCFrame, at time: Double) {
-        guard let role = role(of: .ltc),
+    private func receive(_ frame: LTCFrame, from kind: TimecodeSourceKind, at time: Double) {
+        guard let role = role(of: kind),
               let timecode = Timecode(hours: frame.hours, minutes: frame.minutes, seconds: frame.seconds, frames: frame.frames)
         else { return }
-        feed(TimecodeReading(timecode: timecode, frameRate: frame.frameRate, source: .ltc, timestamp: time), from: role)
+        feed(TimecodeReading(timecode: timecode, frameRate: frame.frameRate, source: kind, timestamp: time), from: role)
     }
 
     // MARK: Simulator
@@ -820,6 +871,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func tick() {
+        if danteLevel != nil, now - lastDantePacket > ShowEngine.sourceLossTime { danteLevel = nil }
         if let role = role(of: .simulator), !isArmed || simulatorAllowedWhileArmed, let reading = simulator.reading(at: now), reading.timecode != lastFedTimecode {
             lastFedTimecode = reading.timecode
             feed(reading, from: role)
@@ -838,7 +890,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func feed(_ reading: TimecodeReading, from role: SourceRole) {
-        sourceReadings[role] = reading.timecode
+        sourceReadings[role] = reading
         apply(engine.handle(reading, from: role))
     }
 

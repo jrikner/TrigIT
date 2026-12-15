@@ -7,7 +7,7 @@ A macOS app that follows incoming show timecode and fires output messages to oth
 ### Timecode
 
 **Timecode Source**:
-One incoming timecode stream of a given kind: LTC, MTC or Art-Net Timecode.
+One incoming timecode stream from an audio input (LTC), Dante multicast (LTC), MIDI (MTC), Art-Net Timecode or the Simulator.
 _Avoid_: Input, clock
 
 **Primary Source**:

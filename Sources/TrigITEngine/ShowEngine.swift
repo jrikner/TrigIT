@@ -6,6 +6,7 @@ import TrigITProtocols
 public enum TimecodeSourceKind: String, Sendable, Codable, CaseIterable {
     case simulator
     case ltc
+    case dante
     case mtc
     case artNet
 }

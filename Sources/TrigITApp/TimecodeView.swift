@@ -61,6 +61,7 @@ struct TimecodeView: View {
 /// One source: its type, input, live readout, level and state.
 struct SourceColumn: View {
     @EnvironmentObject private var model: ShowModel
+    @State private var choosingDante = false
     let role: SourceRole
 
     private var choice: TimecodeSourceChoice? { role == .primary ? model.source : model.backupSource }
@@ -86,11 +87,19 @@ struct SourceColumn: View {
                             Text(kind.name).tag(TimecodeSourceKind?.some(kind))
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .labelsHidden()
-                    .fixedSize()
+                    .frame(maxWidth: 240)
                 }
-                if let choice, choice != .simulator {
+                if case .dante(let route) = choice {
+                    RowDivider()
+                    FormRow(label: "Flow") {
+                        Text(route.name ?? route.flow.group).lineLimit(1).truncationMode(.middle)
+                        Button("Change…") { choosingDante = true }
+                    }
+                    Footnote("\(route.interface ?? "System default") · Channel \(route.channel + 1) of \(route.flow.channels) · \(String(route.flow.sampleRate)) Hz · \(route.flow.bits)-bit")
+                        .padding(.bottom, 8)
+                } else if let choice, choice != .simulator {
                     RowDivider()
                     FormRow(label: "Input") {
                         Picker("Input", selection: Binding(get: { choice }, set: select)) {
@@ -120,15 +129,19 @@ struct SourceColumn: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .sheet(isPresented: $choosingDante) {
+            DanteRoutePicker(current: choice?.danteRoute) { select(.dante($0)) }
+        }
     }
 
     private var kinds: [TimecodeSourceKind] {
-        [.ltc, .mtc, .artNet, .simulator].filter { role == .primary || $0 != model.source.kind }
+        [.ltc, .dante, .mtc, .artNet, .simulator].filter { role == .primary || $0 != model.source.kind }
     }
 
     private var kindBinding: Binding<TimecodeSourceKind?> {
         Binding(get: { choice?.kind }, set: { kind in
             guard let kind else { return model.selectBackupSource(nil) }
+            if kind == .dante { choosingDante = true; return }
             guard kind != choice?.kind, let first = inputs(of: kind, current: nil).first else { return }
             select(first)
         })
@@ -147,6 +160,7 @@ struct SourceColumn: View {
         case .ltc: choices = model.audioInputDevices.flatMap { device in
             (0..<device.channelCount).map { TimecodeSourceChoice.ltc(deviceUID: device.uid, channel: $0) }
         }
+        case .dante: choices = [] // A flow and channel must be chosen together.
         case .mtc: choices = model.midiSources.map { .mtc(sourceID: $0.uniqueID) }
         case .artNet: choices = [.artNet(interface: nil)] + model.networkInterfaces.map { .artNet(interface: $0.name) }
         }
@@ -155,12 +169,13 @@ struct SourceColumn: View {
     }
 
     private var reading: Timecode? {
-        choice == .simulator ? model.simulator.position(at: model.now) : model.sourceReadings[role]
+        choice == .simulator ? model.simulator.position(at: model.now) : model.sourceReadings[role]?.timecode
     }
 
     private var healthy: Bool { model.healthySources.contains(role) }
 
     private var level: Double {
+        if case .dante = choice { return Double(model.danteLevel ?? 0) }
         guard healthy else { return 0 }
         if case .ltc = choice { return Double(model.ltcLevel) }
         return 0.7 // MTC and Art-Net have no level: packets are arriving or not.
@@ -168,12 +183,18 @@ struct SourceColumn: View {
 
     private var footnote: String {
         guard let choice else { return "" }
-        let rate = model.frameRate.map { ", \($0.rawValue) fps" } ?? ""
+        let rate = model.sourceReadings[role].map { ", \($0.frameRate.rawValue) fps" } ?? ""
         switch choice {
         case .simulator: return "The Simulator replaces live timecode"
         case .ltc:
             guard healthy, model.ltcLevel > 0 else { return "No LTC on this input" }
             return String(format: "Signal level %.0f dBFS%@", 20 * log10(Double(model.ltcLevel)), rate)
+        case .dante:
+            if let problem = model.danteProblem { return problem }
+            guard let peak = model.danteLevel else { return "Waiting for Dante audio packets" }
+            guard peak > 0 else { return "Dante audio arriving · Silent channel" }
+            let db = String(format: "%.0f dBFS", 20 * log10(Double(peak)))
+            return healthy ? "\(db) · LTC\(rate)" : "\(db) · No LTC on this channel"
         case .mtc: return healthy ? "Quarter-frames arriving\(rate)" : "No MTC on this input"
         case .artNet: return healthy ? "Art-Net Timecode packets arriving\(rate)" : "No Art-Net Timecode on this interface"
         }
@@ -184,6 +205,7 @@ extension TimecodeSourceKind {
     var name: String {
         switch self {
         case .ltc: return "LTC"
+        case .dante: return "Dante (LTC)"
         case .mtc: return "MTC"
         case .artNet: return "Art-Net Timecode"
         case .simulator: return "Simulator"

@@ -24,6 +24,7 @@ This README is the manual. Words with a capital letter (Set, Song, Action, Desti
 flowchart LR
     subgraph In["Timecode in"]
         LTC["LTC<br/>(audio input)"]
+        DANTE["Dante multicast<br/>(LTC audio)"]
         MTC["MTC<br/>(MIDI input)"]
         ANT["Art-Net Timecode<br/>(network)"]
         SIM["Simulator<br/>(built in)"]
@@ -84,7 +85,7 @@ TrigIT isn't on Windows yet. A preview runs in a command window and shows a stat
 macOS asks for two permissions. Click **Allow** for both, or TrigIT can't do its job:
 
 - **Microphone**, the first time you pick an LTC input: TrigIT reads LTC from an audio input, and macOS treats every audio input as a microphone.
-- **Local Network**, the first time TrigIT sends to or listens on the network: OSC, Art-Net, sACN, and Art-Net Timecode all need it.
+- **Local Network** allows TrigIT to discover and receive Dante multicast audio, send OSC, Art-Net and sACN, and receive Art-Net Timecode.
 
 If you clicked Don't Allow, turn it back on in System Settings → Privacy & Security → Microphone (or Local Network), then quit and reopen TrigIT.
 
@@ -158,6 +159,17 @@ TrigIT remembers its sources between launches.
 Type **LTC**, then pick the input as "device, channel". Feed LTC into that channel of an audio interface. The level meter shows whether signal arrives.
 
 **From Ableton Live:** put the show's LTC audio file on its own track and route that track to an output of your audio interface, then cable that output into the input TrigIT listens on. TrigIT only needs a clean LTC signal on one channel; it does not care where it comes from.
+
+### Dante (LTC) · experimental
+
+TrigIT can read LTC directly from one channel of an existing Dante multicast flow over Ethernet. This input needs Local Network access. It works without Dante Virtual Soundcard or microphone permission.
+
+1. In [Dante Controller](https://support.getdante.com/hc/en-gb/articles/6630279806239-Dante-Setup-Guide), open the transmitting device. Use an existing **Dante** multicast flow or create one with the channel carrying LTC. A single-channel flow is easiest to check.
+2. With TrigIT disarmed, go to **Edit → Timecode**, then choose **Dante (LTC)** as the Primary or Backup type. Open **Flow** to choose a discovered flow on the correct Ethernet interface.
+3. If the flow is missing, choose **Enter manually**. Select the Ethernet interface, enter the multicast address, and match the flow's channel count, sample rate and bit depth. For a flow carrying transmitter channels 9 and 10, choose **2** under **LTC channel in flow** to read transmitter channel 10.
+4. Click **Use Input**. Check the meter, advancing timecode and frame rate before arming. TrigIT remembers the address, interface, format and channel. Use **Change…** if you recreate the flow with different settings.
+
+The receiver supports unencrypted interleaved 16-, 24- and 32-bit PCM on the [native Dante multicast port](https://support.getdante.com/hc/en-gb/articles/5508285534239-Which-network-ports-does-Dante-use) (239.255.x.x, UDP 4321). It analyses audio for timecode only. It does not advertise a routable Dante receiver, request unicast audio, receive AES67/RTP, or provide PTP-synchronised audio playback. For a unicast patch, route to Dante Virtual Soundcard and use **LTC** with that Core Audio device.
 
 ### MTC (MIDI)
 
@@ -352,6 +364,7 @@ The same lines are written to a daily file in `~/Library/Logs/TrigIT/` (for exam
 **No timecode.** Open Edit → Timecode and watch the source's readout and level.
 
 - LTC: check the level meter moves. If it doesn't, check the cable, the input and channel, and that TrigIT has microphone permission (System Settings → Privacy & Security → Microphone). If the Fire Log says "LTC device is not connected; waiting for it", plug it in: TrigIT picks it up again by itself.
+- For **Dante (LTC)**, “Waiting for Dante audio packets” means no compatible packets are arriving. Check Local Network permission, the wired interface, group address, multicast routing and audio format. A moving meter without LTC means you should check the channel within the flow and confirm the transmitter is sending clean LTC.
 - MTC: check the IAC bus is online (Audio MIDI Setup), or the network MIDI session is connected, and that the source is really sending MTC.
 - Art-Net Timecode: check the sender targets this Mac's address or its network's broadcast address, that the chosen interface is the one it arrives on (or choose any interface), and that TrigIT has Local Network permission.
 

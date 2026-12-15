@@ -50,7 +50,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 Jonathan Rikner. Licensed under GPL-3.0-or-later.</string>
     <key>NSMicrophoneUsageDescription</key><string>TrigIT reads LTC timecode from an audio input.</string>
-    <key>NSLocalNetworkUsageDescription</key><string>TrigIT sends show cues to devices on the local network and receives Art-Net Timecode.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>TrigIT sends show cues, receives Art-Net Timecode and discovers and receives Dante multicast audio for LTC.</string>
+    <key>NSBonjourServices</key>
+    <array><string>_netaudio-bund._udp</string></array>
 </dict>
 </plist>
 PLIST

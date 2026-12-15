@@ -196,14 +196,7 @@ struct SourceState {
 }
 
 extension TimecodeSourceChoice {
-    var kindName: String {
-        switch self {
-        case .simulator: return "Simulator"
-        case .ltc: return "LTC"
-        case .mtc: return "MTC"
-        case .artNet: return "Art-Net Timecode"
-        }
-    }
+    var kindName: String { kind.name }
 }
 
 struct SourceStatusLabel: View {
