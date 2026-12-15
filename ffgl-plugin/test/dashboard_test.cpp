@@ -93,7 +93,7 @@ static void testDashboard()
 		check( home->get_header_value( "Cache-Control" ) == "no-store" &&
 		       home->get_header_value( "Content-Security-Policy" ).find( "frame-ancestors 'none'" ) != std::string::npos,
 		       "no storage or embedding" );
-		for( auto path : { "/dashboard.css", "/dashboard.js" } )
+		for( auto path : { "/dashboard.css", "/dashboard.js", "/qrcode.js" } )
 		{
 			auto asset = local.Get( path );
 			check( asset && asset->status == 200 && !asset->body.empty(), path );
@@ -134,13 +134,31 @@ static void testDashboard()
 		auto login = lan.Get( "/" );
 		check( login && login->status == 200 && login->body.find( key ) == std::string::npos, "pairing page does not disclose the key" );
 		check( readJson( lan.Get( "/api/status", api ), 401 ).contains( "error" ), "protected endpoint requires pairing" );
+		auto code = access.at( "code" ).get< std::string >();
+		check( code.size() == 6 && access.at( "expiresIn" ) > 0 && access.at( "expiresIn" ) <= 300,
+		       "short-lived six digit invitation" );
+		check( readJson( lan.Post( "/api/pair", foreign, code, "text/plain" ), 403 ).contains( "error" ), "no foreign origin pairing" );
+		check( readJson( lan.Post( "/api/pair", api, code, "application/json" ), 415 ).contains( "error" ), "pairing requires text" );
+		for( int i = 0; i < 5; ++i ) readJson( lan.Post( "/api/pair", api, "invalid", "text/plain" ), 401 );
+		check( readJson( lan.Post( "/api/pair", api, code, "text/plain" ), 429 ).contains( "error" ) &&
+		       readJson( local.Get( "/api/access", api ) ).at( "code" ) == "", "five failures require a new invitation" );
+		auto invited = readJson( local.Post( "/api/access", api, "code", "text/plain" ) );
+		code = invited.at( "code" ).get< std::string >();
+		check( invited.at( "key" ) == key && readJson( lan.Post( "/api/pair", api, code, "text/plain" ) ).at( "key" ) == key,
+		       "one-time code grants access without disconnecting other devices" );
+		check( readJson( lan.Post( "/api/pair", api, code, "text/plain" ), 401 ).contains( "error" ) &&
+		       readJson( local.Get( "/api/access", api ) ).at( "expiresIn" ) == 0, "a redeemed code cannot be replayed" );
 		Headers paired = api;
 		paired.emplace( "Authorization", "Bearer " + key );
-		check( readJson( lan.Get( "/api/access", paired ) ) == Json{ { "local", false } }, "paired clients cannot retrieve access settings" );
+		check( readJson( lan.Get( "/api/access", paired ) ) == Json{ { "local", false }, { "host", "FFGL" } }, "paired clients cannot retrieve access settings" );
 		check( readJson( lan.Post( "/api/access", paired, "off", "text/plain" ), 403 ).contains( "error" ), "paired clients cannot change access" );
 		check( readJson( lan.Post( "/api/command", paired, disarm, "application/json" ) ).at( "ok" ) == true, "paired operator can disarm" );
+		auto rotated = readJson( local.Post( "/api/access", api, "rotate", "text/plain" ) );
+		Client replacement( "127.0.0.1", rotated.at( "port" ).get< uint16_t >() );
+		check( rotated.at( "key" ) != key && readJson( replacement.Get( "/api/status", paired ), 401 ).contains( "error" ),
+		       "reset link revokes existing sessions" );
 		auto disabled = readJson( local.Post( "/api/access", api, "off", "text/plain" ) );
-		check( !disabled.at( "enabled" ) && !lan.Get( "/api/status", paired ), "turning off disconnects the second listener" );
+		check( !disabled.at( "enabled" ) && !replacement.Get( "/api/status", paired ), "turning off disconnects the second listener" );
 		auto renewed = readJson( local.Post( "/api/access", api, "on", "text/plain" ) );
 		Client fresh( "127.0.0.1", renewed.at( "port" ).get< uint16_t >() );
 		check( renewed.at( "key" ) != key && readJson( fresh.Get( "/api/status", paired ), 401 ).contains( "error" ),

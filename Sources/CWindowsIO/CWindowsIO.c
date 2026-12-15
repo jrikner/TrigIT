@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <process.h>
+#include <wchar.h>
 
 #include "CWindowsIO.h"
 
@@ -199,6 +201,29 @@ void cwio_tcp_send_and_close(int64_t connection, const uint8_t *bytes, int32_t c
 
 void cwio_open_url(const char *url) {
     ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+}
+
+// Use an absolute sibling path, never a search in the current directory.
+// _wspawnv joins its arguments into a command line. Quote the single Set
+// filename explicitly so spaces and non-ASCII names round trip.
+int32_t cwio_dashboard(const char *path) {
+    wchar_t helper[32768], quoted[32768];
+    const wchar_t name[] = L"TrigITDashboard.exe";
+    DWORD length = GetModuleFileNameW(NULL, helper, 32768);
+    if (!length || length >= 32768) return -1;
+    wchar_t *base = wcsrchr(helper, L'\\');
+    if (!base || base + 1 - helper + sizeof(name) / sizeof(*name) > 32768) return -1;
+    memcpy(base + 1, name, sizeof(name));
+    const wchar_t *args[] = {name, NULL, NULL, NULL};
+    if (path && *path) {
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, quoted + 1, 32765);
+        if (n < 2 || wcschr(quoted + 1, L'"') || quoted[n - 1] == L'\\') return -1;
+        quoted[0] = quoted[n] = L'"';
+        quoted[n + 1] = 0;
+        args[1] = L"--set";
+        args[2] = quoted;
+    }
+    return (int32_t)_wspawnv(_P_WAIT, helper, args);
 }
 
 int64_t cwio_udp_sender(char *error, int32_t error_size) {

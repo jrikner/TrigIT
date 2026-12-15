@@ -16,13 +16,25 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+// Double-clicking the packaged preview opens the full dashboard. The timing
+// probe retains its original Set-first command line, including --dry-run.
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.isEmpty || arguments.first == "--dashboard" {
+    guard arguments.count <= 2, arguments.dropFirst().first?.hasPrefix("-") != true else {
+        fail("Use TrigITWindows --dashboard [Set.trigit]. Run TrigITDashboard --help for host options.")
+    }
+    let result = cwio_dashboard(arguments.dropFirst().first ?? "")
+    if result < 0 { fail("Keep TrigITDashboard.exe beside TrigITWindows.exe in the extracted folder.") }
+    exit(result)
+}
+
 /// A C string buffer for error messages and names.
 func buffer() -> [CChar] { [CChar](repeating: 0, count: 512) }
 func string(_ buffer: [CChar]) -> String { buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } }
 
 let options: SpikeOptions
 do {
-    options = try SpikeOptions(arguments: Array(CommandLine.arguments.dropFirst()))
+    options = try SpikeOptions(arguments: arguments)
 } catch {
     let message = "\(error)"
     if !message.isEmpty { print("Error: \(message)\n") }

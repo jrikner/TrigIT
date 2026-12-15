@@ -82,9 +82,20 @@ function action(symbol, label, onClick) {
 const note = text => node('p', 'note', text);
 const fill = () => node('span', 'grow');
 const line = (...children) => group('line', ...children);
-const close = () => $('panel').close();
+function clearAccess() {
+  accessVersion++;
+  clearInterval(sharingTimer);
+  $('devices').setAttribute('aria-expanded','false');
+}
+function close() {
+  clearAccess();
+  $('panel').close();
+  $('content').replaceChildren();
+}
 $('close').onclick = close;
 function dialog(title, ...children) {
+  clearAccess();
+  $('panel').scrollTop = 0;
   put('heading', title);
   $('content').replaceChildren(...children);
   // A non-modal dialog keeps the emergency disarm accessible.
@@ -99,7 +110,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('panel').open && !authRequired) close();
 });
 document.addEventListener('pointerdown', event => {
-  if ($('panel').open && !$('panel').contains(event.target) && !authRequired) close();
+  if ($('panel').open && !$('panel').contains(event.target) && !$('devices').contains(event.target) && !authRequired) close();
 });
 let toastTimer;
 function notify(text, failed = false) {
@@ -112,7 +123,7 @@ function notify(text, failed = false) {
 
 async function request(path, data) {
   const headers = {'X-TrigIT':'1'};
-  if (pairKey) headers.Authorization = 'Bearer ' + pairKey;
+  if (pairKey && path !== 'pair') headers.Authorization = 'Bearer ' + pairKey;
   const init = {headers, cache: 'no-store', credentials: 'omit', redirect: 'error'};
   if (data !== undefined) {
     const raw = typeof data === 'string';
@@ -125,74 +136,211 @@ async function request(path, data) {
   const timeout = setTimeout(() => controller.abort(), data === undefined ? 1800 : 5000);
   try {
     const response = await fetch('/api/' + path, {...init, signal:controller.signal});
+    if (path === 'pair' && response.status === 401)
+      throw Error('This code is invalid or expired. Ask the host for a new code.');
+    if (path === 'pair' && response.status === 429)
+      throw Error('Too many attempts. Ask the host for a new code.');
     if (response.status === 401) {
       requireKey();
-      throw Error('A valid device key is required.');
+      throw Error('Pair this device to connect.');
     }
     const value = await response.json();
     if (!response.ok || value.error) throw Error(value.error || 'Request failed (' + response.status + ')');
     return value;
   } finally { clearTimeout(timeout); }
 }
+let host = 'FFGL', sharingTimer, accessVersion = 0;
+const hostName = () => host === 'FFGL' ? 'TrigIT for Resolume' :
+  host === 'Standalone' ? 'TrigIT' : 'TrigIT for ' + host;
+
 function requireKey() {
   if (authRequired) return;
   authRequired = true;
+  epoch++;
+  online = false;
+  document.body.classList.add('pairing');
   $('close').hidden = true;
   pairKey = null;
   try { sessionStorage.removeItem('trigit'); } catch { /* Private window. */ }
-  const key = node('input');
-  key.type = 'password';
-  key.setAttribute('aria-label','Device key');
-  key.placeholder = 'Device key';
-  key.required = true;
+  const code = tagged('pairCode',node('input'));
+  Object.assign(code, {type:'text',inputMode:'numeric',autocomplete:'one-time-code',required:true,pattern:'[0-9]{6}'});
+  code.setAttribute('aria-describedby','pairStatus');
+  const label = node('label','','Six-digit code');
+  label.append(code);
   const form = node('form');
-  form.append(key, node('button', 'primary', 'Connect'));
-  form.onsubmit = event => {
-    event.preventDefault();
-    pairKey = key.value.trim();
-    authRequired = false;
-    $('close').hidden = false;
-    close();
-    schedule(0);
+  const feedback = tagged('pairStatus',note(''));
+  feedback.setAttribute('role','alert');
+  const submit = tagged('pairSubmit',node('button','primary','Connect'));
+  submit.disabled = true;
+  code.oninput = () => {
+    code.value = code.value.replace(/[\s-]/g,'').slice(0,6);
+    feedback.textContent = '';
+    submit.disabled = !/^\d{6}$/.test(code.value);
   };
-  dialog('Connect to TrigIT', note('Enter the key shown in Devices on the host computer.'), form);
-  key.focus();
+  form.append(label,feedback,submit);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    code.readOnly = true;
+    submit.textContent = 'Connecting…';
+    try {
+      const result = await request('pair',code.value);
+      if (!result.key) throw Error('Could not connect. Check the code and try again.');
+      pairKey = result.key;
+      authRequired = false;
+      document.body.classList.remove('pairing');
+      $('close').hidden = false;
+      close();
+      schedule(0);
+    } catch (e) {
+      feedback.textContent = e instanceof TypeError || e.name === 'AbortError' ?
+        'The host is unreachable. Check that sharing is on and both devices are on the same network.' : e.message;
+      submit.textContent = 'Connect';
+      code.readOnly = false;
+      code.value = '';
+      code.focus();
+    }
+  };
+  dialog('Connect to TrigIT',
+    note('Open Devices on the show computer. Enter the code shown there, or scan the QR code with your camera.'),
+    form, node('p','address',location.host));
+  code.focus();
+}
+
+// Use whole pixels per module and preserve the white border on every side.
+function joinQR(link) {
+  const qr = qrcode(0,'M');
+  qr.addData(link);
+  qr.make();
+  const modules = qr.getModuleCount();
+  const step = Math.max(4,Math.floor(230 / (modules + 8)));
+  const canvas = tagged('joinQR',node('canvas'));
+  canvas.setAttribute('role','img');
+  canvas.setAttribute('aria-label','Scan this QR code to connect to TrigIT');
+  canvas.width = canvas.height = (modules + 8) * step;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = '#000';
+  for (let row=0; row<modules; row++) {
+    for (let col=0; col<modules; col++) {
+      if (qr.isDark(row,col)) ctx.fillRect((col+4)*step,(row+4)*step,step,step);
+    }
+  }
+  return canvas;
+}
+
+function accessStatus(info) {
+  host = info.host || 'FFGL';
+  document.title = hostName();
+  $('devices').classList.toggle('sharing',!!info.enabled || !info.local);
+  $('devices').title = !info.local ? 'Connected to ' + hostName() :
+    info.enabled ? 'Network access enabled' : 'Connect a phone, tablet or computer';
+}
+function renderAccess(info,preferred) {
+  const children = [];
+  if (!info.local) {
+    dialog('Connected to ' + hostName(),note('You are controlling ' + location.host + ' on the local network.'),
+      button('Disconnect', () => requireKey()));
+    return;
+  }
+  if (!info.enabled) {
+    dialog('Devices',
+      note('Control ' + hostName() + ' from a phone, tablet or computer on the same private network.'),
+      note('Use a trusted network. HTTP is unencrypted and anyone with a pairing link or code can control output.'),
+      group('actions',tagged('enableAccess',button('Enable Network Access',() => devices('on'),'primary'))));
+    return;
+  }
+  const urls = info.urls || [];
+  const address = urls.includes(preferred) ? preferred : urls[0];
+  const links = group('fields');
+  const drawLink = url => {
+    const link = url + '#key=' + encodeURIComponent(info.key);
+    const copy = tagged('copyLink',button('Copy Link',async () => {
+      try {
+        await navigator.clipboard.writeText(link);
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy Link'; },2200);
+      } catch {
+        const input = node('input');
+        input.readOnly = true;
+        input.value = link;
+        input.setAttribute('aria-label','Pairing link');
+        copy.replaceWith(input);
+        input.select();
+      }
+    },'','copy'));
+    const base = tagged('joinAddress',node('span','address',url));
+    const code = tagged('joinCode',node('strong'));
+    code.setAttribute('aria-label','One-time code');
+    const expires = tagged('expires',node('span'));
+    const renew = tagged('newCode',button('New Code',() => devices('code')));
+    links.replaceChildren();
+    try { links.append(joinQR(link)); }
+    catch { links.append(note('QR code unavailable. Use the link or one-time code below.')); }
+    links.append(line(base,copy),group('line codeRow',group('grow',code,expires),renew));
+    updateExpiry(info);
+  };
+  if (address) {
+    children.push(note('On the same private network, scan this QR code or open the address below and enter the code.'));
+    if (urls.length > 1) children.push(choose('Network adapter',address,urls.map(url=>[url,new URL(url).hostname]),drawLink));
+    drawLink(address);
+    children.push(links);
+  } else {
+    children.push(note('No private IPv4 address found. Connect the show computer to Wi-Fi or Ethernet and reopen Devices.'));
+  }
+  const rotate = tagged('rotateAccess',button('Reset Link…',() => {
+    confirmAction('Reset pairing link?', 'This disconnects paired devices and revokes the old link.',
+      'Reset Link', () => devices('rotate'),true);
+  },'quiet'));
+  const disable = tagged('disableAccess',button('Stop Sharing',() => devices('off')));
+  children.push(group('actions section joinActions',rotate,disable));
+  dialog('Connect a Device', ...children);
+  $('devices').setAttribute('aria-expanded','true');
+  function updateExpiry(data) {
+    const code = links.querySelector('#joinCode');
+    if (!code) return;
+    const valid = !!data.code && data.expiresIn > 0;
+    code.textContent = valid ? data.code : 'Code inactive';
+    code.classList.toggle('inactive',!valid);
+    links.querySelector('#expires').textContent = valid ?
+      'Expires in ' + duration(data.expiresIn) : 'Get a new code to pair.';
+  }
+  // Detect consumed codes and host-side revocation while this panel is open.
+  // Refresh only the code, keeping keyboard focus and the chosen interface.
+  const ticket = accessVersion;
+  sharingTimer = setInterval(async () => {
+    if (ticket !== accessVersion || !$('panel').open || document.hidden) return;
+    try {
+      const data = await request('access');
+      if (ticket !== accessVersion || !$('panel').open) return;
+      accessStatus(data);
+      if (!data.enabled || data.key !== info.key || String(urls) !== String(data.urls)) {
+        renderAccess(data,$('joinAddress')?.textContent);
+      } else {
+        info = data;
+        updateExpiry(data);
+      }
+    } catch { /* Status polling reports lost connections. */ }
+  },2000);
 }
 async function devices(value) {
+  const preferred = $('joinAddress')?.textContent;
+  const ticket = ++accessVersion;
+  clearInterval(sharingTimer);
   try {
-    const info = await request('access', value);
-    $('devices').classList.toggle('active', !!info.enabled);
-    if (!info.local) {
-      dialog('Paired device', note('This browser controls TrigIT over the local network.'),
-        button('Forget device key', () => { requireKey(); online = false; update(); }));
-      return;
-    }
-    const children = [
-      note('Share control only on a trusted private network. HTTP is unencrypted. Anyone with the link or key can edit, arm and fire cues.'),
-      button(info.enabled ? 'Disable access' : 'Enable network access', () => devices(info.enabled ? 'off' : 'on'), info.enabled ? 'danger' : 'primary')
-    ];
-    if (info.enabled) {
-      function copyField(label, text) {
-        const input = node('input','tc');
-        input.value = text;
-        input.readOnly = true;
-        input.onfocus = () => input.select();
-        const field = node('label', '', label);
-        field.append(input);
-        return line(field, action('copy','Copy ' + label, async () => {
-          input.select();
-          try { await navigator.clipboard.writeText(text); notify('Copied'); }
-          catch { notify('Select Copy to copy the highlighted text.'); }
-        }));
-      }
-      if (!info.urls.length) children.push(note('No private IPv4 address found.'));
-      for (const url of info.urls) children.push(copyField('Pairing link', url + '#key=' + encodeURIComponent(info.key)));
-      children.push(copyField('Device key', info.key));
-    }
-    dialog('Device access', ...children);
-  } catch (e) { notify(e.message, true); }
+    const info = await request('access',value);
+    if (ticket !== accessVersion || authRequired) return;
+    accessStatus(info);
+    renderAccess(info,preferred);
+    $('devices').setAttribute('aria-expanded','true');
+  } catch (e) {
+    if (ticket === accessVersion) notify(e.message,true);
+  }
 }
-$('devices').onclick = () => devices();
+$('devices').onclick = () => $('devices').getAttribute('aria-expanded') === 'true' ? close() : devices();
+
 
 let timer, polling = false, urgent = false, epoch = 0;
 function schedule(delay) {
@@ -209,6 +357,12 @@ async function poll() {
     if (generation !== epoch) return;
     if (pairKey && !online) {
       try { sessionStorage.setItem('trigit', pairKey); } catch { /* Optional. */ }
+    }
+    if (!online) {
+      const currentVersion = accessVersion;
+      request('access').then(data => {
+        if (currentVersion === accessVersion) accessStatus(data);
+      }).catch(() => { /* Pairing and connection state are handled by status polling. */ });
     }
     statusData = info;
     if (!pending) armUnconfirmed = false;
@@ -749,7 +903,7 @@ function sourceLine(s) {
   put('rate',signal === 'lost' ? 'Holding the last frame' : rate);
   put('fps',rate);
   put('playhead',online && s.playhead || noTime);
-  put('primary',online ? 'Primary ' + names[first] : 'Plugin');
+  put('primary',online ? 'Primary ' + names[first] : 'TrigIT');
   const primaryState = !online ? 'Offline' : followingBackup ? (s[first+'Healthy'] ? 'Standby' : 'Lost') :
     ({waiting:'Waiting',lost:'Lost',live:'Live',stopped:'Stopped',unavailable:'Unavailable'})[signal];
   $('connection').dataset.state = primaryState;
@@ -762,7 +916,7 @@ function sourceLine(s) {
     put('backupState',backupState);
   }
   $('notice').hidden = online && signal !== 'unavailable' && signal !== 'lost';
-  if (!$('notice').hidden) put('notice',!online ? 'Connection lost. Verify output in Resolume.' :
+  if (!$('notice').hidden) put('notice',!online ? 'Connection lost. Verify output on the show computer.' :
     signal === 'lost' ? 'Timecode lost. Holding the last frame.' : s.message || 'Timecode input unavailable.');
 }
 function update() {
@@ -881,7 +1035,7 @@ function oscEditor(a, list) {
   top.append(action('remove','Remove action',() => revise(() => list.splice(list.indexOf(a),1))));
   block.append(top);
   if (a.type !== 'osc') {
-    block.append(note('Preserved on export. FFGL only sends OSC.'));
+    block.append(note('Preserved on export. This engine sends OSC only.'));
     return block;
   }
   const dests = draft.set.destinations.map(d => [d.id,(d.name || d.host) + (d.usesOSC === false ? ' (off)' : '')]);
@@ -1008,17 +1162,18 @@ function setEditor(el) {
       property('Destination name',d,'name'), line(property('IPv4 address',d,'host'),property('Port',d,'port',number(1,65535))));
     el.append(card);
   }
-  el.append(note('Apply replaces the running Set until the plugin closes. Export a .trigit file to keep these edits.'));
+  el.append(note('Apply replaces the running Set for this session. Export a .trigit file to keep these edits.'));
   if (statusData.source === 'dashboard') {
     const revision = base;
-    const restore = button('Restore FFGL Set',() => confirmAction('Restore FFGL Set?', 'This removes the dashboard Set from the engine. Export a copy first to keep it.',
+    const restoreName = host === 'FFGL' ? 'Restore FFGL Set' : 'Restore Original Set';
+    const restore = button(restoreName,() => confirmAction(restoreName + '?', 'This removes the dashboard Set from the engine. Export a copy first to keep it.',
       'Restore', () => {
-        if (revision === base && configurable()) command({op:'restore'}, 'FFGL Set restored.');
+        if (revision === base && configurable()) command({op:'restore'}, 'Original Set restored.');
       }, true));
     restore.id = 'restore';
     el.append(restore);
   }
-  el.append(group('fields section', node('h3','','TrigIT FFGL'), note('Originally created by Jonathan Rikner'), note('GPL-3.0-or-later')));
+  el.append(group('fields section', node('h3','',hostName()), note('Originally created by Jonathan Rikner'), note('GPL-3.0-or-later')));
 }
 function renderEditor() {
   const el = $('editor');
@@ -1121,7 +1276,7 @@ function updateTools(s) {
   if (!$('health')) return;
   const o = s.options;
   put('settingsHint',s.armed ? 'Disarm to change settings.' : dirty ? 'Apply or discard your draft before changing settings.' :
-    o.locked ? 'Editing is locked. Disarm remains available.' : 'Settings apply to this plugin session.');
+    o.locked ? 'Editing is locked. Disarm remains available.' : 'Settings apply to this session.');
   const records = s.recordings || [];
   const last = records[records.length-1];
   put('take', records.length + ' captured' + (last ? '. Last column ' + last.column + ' at ' + last.timecode : ''));
@@ -1131,5 +1286,5 @@ function updateTools(s) {
   $('capture').disabled = !!o.recordPort || s.signal !== 'live' || o.locked || s.armed;
 }
 
-poll();
-
+if (!pairKey && !['127.0.0.1','localhost','[::1]'].includes(location.hostname)) requireKey();
+else poll();

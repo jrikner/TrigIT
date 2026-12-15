@@ -4,6 +4,8 @@
 #include "EmbeddedWeb.h"
 
 #include <httplib.h>
+#include <nlohmann/json.hpp>
+#include <chrono>
 
 #include <atomic>
 #include <mutex>
@@ -28,6 +30,7 @@ namespace trigit
 {
 namespace
 {
+using Json = nlohmann::json;
 using httplib::Request;
 using httplib::Response;
 using httplib::Server;
@@ -131,8 +134,58 @@ bool contentType( const Request& req, const char* type )
 	return req.get_header_value_count( "Content-Type" ) == 1 && value.substr( 0, value.find( ';' ) ) == type;
 }
 
+// Short codes are single-use, capped at five guesses per local invitation.
+// This mutex is independent of accessMutex: the local operator can close
+// the LAN listener (joining its worker threads) during a pairing request.
+struct Invitation
+{
+	using Clock = std::chrono::steady_clock;
+	std::mutex mutex;
+	std::string code;
+	Clock::time_point expiry{};
+	int remaining = 0;
+
+	void renew()
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		std::random_device random;
+		auto digits = std::uniform_int_distribution< int >( 0, 999999 )( random );
+		code = std::to_string( 1000000 + digits ).substr( 1 );
+		expiry = Clock::now() + std::chrono::minutes( 5 );
+		remaining = 5;
+	}
+
+	void describe( Json& settings )
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		auto seconds = std::chrono::ceil< std::chrono::seconds >( expiry - Clock::now() ).count();
+		const bool valid = remaining && seconds > 0 && !code.empty();
+		settings[ "code" ] = valid ? code : "";
+		settings[ "expiresIn" ] = valid ? seconds : 0;
+	}
+
+	void redeem( const Request& req, Response& res, const std::string& key )
+	{
+		std::lock_guard< std::mutex > lock( mutex );
+		if( !remaining )
+		{
+			reject( res, 429, "Ask for a new code on the host computer." );
+			return;
+		}
+		if( code.empty() || Clock::now() >= expiry || req.body != code )
+		{
+			--remaining;
+			reject( res, 401, "Code incorrect or expired." );
+			return;
+		}
+		code.clear();
+		res.set_content( Json{ { "key", key } }.dump(), json );
+	}
+};
+
 struct Listener
 {
+	Invitation invitation;
 #ifdef _WIN32
 	// Initialize Winsock here, outside DLL loading, before Server creates
 	// its poller. Cleanup follows Server destruction on the same lifetime.
@@ -194,7 +247,10 @@ struct Listener
 				if( !matches( req, "X-TrigIT", "1" ) ||
 				    ( req.has_header( "Sec-Fetch-Site" ) && !matches( req, "Sec-Fetch-Site", "same-origin" ) ) )
 					return reject( res, 403, "Use the TrigIT dashboard" );
-				if( !key.empty() && !matches( req, "Authorization", "Bearer " + key ) )
+				const bool pairing = req.method == "POST" && req.path == "/api/pair";
+				if( pairing && !contentType( req, "text/plain" ) )
+					return reject( res, 415, "Expected text/plain" );
+				if( !key.empty() && !pairing && !matches( req, "Authorization", "Bearer " + key ) )
 					return reject( res, 401, "Pair with the local dashboard" );
 				if( req.method == "POST" && req.path == "/api/access" && !key.empty() )
 					return reject( res, 403, "Change access on the local dashboard" );
@@ -207,6 +263,7 @@ struct Listener
 		} );
 		server.Get( "/", []( const Request&, Response& res ) { res.set_content( dashboard_html, "text/html; charset=utf-8" ); } );
 		server.Get( "/dashboard.css", []( const Request&, Response& res ) { res.set_content( dashboard_css, "text/css; charset=utf-8" ); } );
+		server.Get( "/qrcode.js", []( const Request&, Response& res ) { res.set_content( dashboard_qr, "text/javascript; charset=utf-8" ); } );
 		server.Get( "/dashboard.js", []( const Request&, Response& res ) { res.set_content( dashboard_js, "text/javascript; charset=utf-8" ); } );
 	}
 
@@ -256,20 +313,21 @@ struct Listener
 struct Dashboard::Impl
 {
 	std::shared_ptr< Core > core;
+	const std::string host;
 	std::mutex accessMutex;
 	// Destroy local first. Its handlers own all changes to lan under accessMutex.
 	std::unique_ptr< Listener > lan;
 	Listener local;
 
-	explicit Impl( std::shared_ptr< Core > engine ) : core( std::move( engine ) )
+	Impl( std::shared_ptr< Core > engine, std::string name ) : core( std::move( engine ) ), host( std::move( name ) )
 	{
 		routes( local );
 		local.server.Get( "/api/access", [ this ]( const Request&, Response& res ) { access( res, "" ); } );
 		local.server.Post( "/api/access", [ this ]( const Request& req, Response& res ) {
-			if( req.body == "on" || req.body == "off" )
+			if( req.body == "on" || req.body == "off" || req.body == "rotate" || req.body == "code" )
 				access( res, req.body );
 			else
-				reject( res, 400, "Expected on or off" );
+				reject( res, 400, "Expected on, off, rotate or code" );
 		} );
 	}
 
@@ -292,14 +350,18 @@ struct Dashboard::Impl
 	void access( Response& res, const std::string& action )
 	{
 		std::lock_guard< std::mutex > lock( accessMutex );
-		if( action == "off" || ( lan && !lan->server.is_running() ) )
+		if( action == "off" || action == "rotate" || ( lan && !lan->server.is_running() ) )
 			lan.reset();
-		if( action == "on" && !lan )
+		if( ( action == "on" || action == "rotate" ) && !lan )
 		{
 			auto next = std::make_unique< Listener >( pairingKey() );
 			routes( *next );
-			next->server.Get( "/api/access", []( const Request&, Response& reply ) {
-				reply.set_content( "{\"local\":false}", json );
+			next->invitation.renew();
+			next->server.Get( "/api/access", [ this ]( const Request&, Response& reply ) {
+				reply.set_content( Json{ { "local", false }, { "host", host } }.dump(), json );
+			} );
+			next->server.Post( "/api/pair", [ listener = next.get() ]( const Request& req, Response& reply ) {
+				listener->invitation.redeem( req, reply, listener->key );
 			} );
 			if( !next->start( 0 ) )
 			{
@@ -308,31 +370,28 @@ struct Dashboard::Impl
 			}
 			lan = std::move( next );
 		}
-		if( !lan )
+		Json settings = { { "local", true }, { "host", host }, { "enabled", bool( lan ) },
+		                  { "urls", Json::array() }, { "key", "" }, { "code", "" }, { "expiresIn", 0 } };
+		if( lan )
 		{
-			res.set_content( R"({"local":true,"enabled":false,"urls":[],"key":""})", json );
-			return;
+			if( action == "code" ) lan->invitation.renew();
+			lan->invitation.describe( settings );
+			settings[ "key" ] = lan->key;
+			settings[ "port" ] = lan->port;
+			for( const auto& ip : lanAddresses() )
+				settings[ "urls" ].push_back( "http://" + ip + ":" + std::to_string( lan->port ) + "/" );
 		}
-		// Only decimal addresses from inet_ntop and a hex key enter this JSON.
-		auto port = std::to_string( lan->port );
-		std::string urls;
-		for( const auto& ip : lanAddresses() )
-		{
-			if( !urls.empty() )
-				urls += ",";
-			urls += "\"http://" + ip + ":" + port + "/\"";
-		}
-		res.set_content( "{\"local\":true,\"enabled\":true,\"port\":" + port + ",\"urls\":[" + urls + "],\"key\":\"" + lan->key + "\"}", json );
+		res.set_content( settings.dump(), json );
 	}
 };
 
-Dashboard::Dashboard( std::shared_ptr< Core > core, uint16_t port )
+Dashboard::Dashboard( std::shared_ptr< Core > core, uint16_t port, std::string host )
 {
 	if( !core )
 		return;
 	try
 	{
-		auto next = std::make_unique< Impl >( std::move( core ) );
+		auto next = std::make_unique< Impl >( std::move( core ), std::move( host ) );
 		if( next->local.start( port ) )
 			impl = std::move( next );
 	}

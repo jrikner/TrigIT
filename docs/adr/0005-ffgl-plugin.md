@@ -22,6 +22,12 @@ Native Dante multicast carries LTC without opening a Core Audio device. The rece
 
 ## Host verification
 
+The same HTTP server, browser assets and show engine also build as a standalone process on macOS, Windows and Linux. It starts locally and disarmed. The Mac app closes its native inputs while the helper runs and transfers a private Set copy. Closing the control pipe disarms the helper and returns applied edits for review. The grandMA3 Bridge sends timecode to the selected receiver. It carries no Set edits or arm commands.
+
+The local dashboard can start an authenticated LAN listener on a separate port. A QR code carries the session link in a URL fragment. A manually entered code expires after one successful use, five failed guesses or five minutes. Each paired device has operator privileges. This design assumes a trusted network because HTTP is unencrypted.
+
 On 2026-12-15, Arena 7.13.2 on Apple silicon loaded the Composition effect, exposed the Set file control and 16 Cue pairs, and launched columns on three layers from loopback Art-Net Timecode. A reopened composition loaded a Set with a Unicode filename and fired its Start and Stop Actions. Cue 16 took precedence and the Set resumed when both fields were cleared. The test used OSC input port 17037 because another application occupied 7000.
+
+The 0.3.0 build also passed manual GO, Song 25, disarm synchronization, rehearsal suppression and a synthetic multicast Dante LTC transition in a disposable Arena composition. An isolated Wine 11 environment loaded the Windows DLL, read all 37 parameters and unloaded it. The standalone host passed loopback checks on both Mac architectures, in Wine and in Linux guests.
 
 Windows host playback, shared unicast reception with Arena's own Art-Net input, and sustained latency on a show network still need measurement.

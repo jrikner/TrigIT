@@ -23,12 +23,25 @@ final class DestinationChecker {
     private var timer: Timer?
     private var ticks = 0
     private var listeners: [UInt16: NWListener] = [:]
+    private var connections: [NWConnection] = []
     private var inputs: (() -> Inputs?)?
     private var onUpdate: (([DestinationID: DestinationStatus], [DestinationStatusChange]) -> Void)?
     private var onListenerError: ((String) -> Void)?
     private var lastInputs: Inputs?
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        inputs = nil
+        lastInputs = nil
+        updateListeners([])
+        connections.forEach { $0.cancel() }
+        connections.removeAll()
+        monitor = DestinationMonitor()
+        ticks = 0
+    }
 
     func start(inputs: @escaping () -> Inputs?,
                onUpdate: @escaping ([DestinationID: DestinationStatus], [DestinationStatusChange]) -> Void,
@@ -101,9 +114,21 @@ final class DestinationChecker {
         for port in ports where listeners[port] == nil && port != 0 {
             do {
                 let listener = try NWListener(using: .udp, on: NWEndpoint.Port(rawValue: port)!)
-                listener.newConnectionHandler = { [weak self] connection in
-                    connection.start(queue: .main)
-                    self?.receive(on: connection, port: port)
+                listener.newConnectionHandler = { [weak self, weak listener] connection in
+                    Task { @MainActor in
+                        guard let self, let listener, self.listeners[port] === listener else { connection.cancel(); return }
+                        self.connections.append(connection)
+                        let identity = ObjectIdentifier(connection)
+                        connection.stateUpdateHandler = { [weak self] state in
+                            switch state {
+                            case .cancelled, .failed:
+                                Task { @MainActor in self?.connections.removeAll { ObjectIdentifier($0) == identity } }
+                            default: break
+                            }
+                        }
+                        connection.start(queue: .main)
+                        self.receive(on: connection, port: port)
+                    }
                 }
                 listener.stateUpdateHandler = { [weak self] state in
                     if case .failed(let error) = state {

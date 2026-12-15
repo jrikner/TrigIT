@@ -7,6 +7,10 @@
 #pragma once
 #include <stdint.h>
 
+/// Run the packaged dashboard instead of starting the preview engine.
+/// The UTF-8 Set path may be empty. Returns -1 on launch failure.
+int32_t cwio_dashboard(const char *path);
+
 /// Seconds on the QueryPerformanceCounter clock. WASAPI's capture timestamps
 /// are on the same clock.
 double cwio_now(void);

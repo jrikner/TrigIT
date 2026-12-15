@@ -231,6 +231,7 @@ footer strong { color: var(--dot,var(--secondary)); font-weight: 500; }
 footer:has(#toast:not([hidden])) #message { display: none; }
 
 dialog {
+  overflow-y: auto; overscroll-behavior: contain;
   position: fixed; inset: calc(var(--top) + 10px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) auto auto;
   max-height: calc(100dvh - var(--top) - 48px - env(safe-area-inset-bottom)); width: min(430px, 95vw); max-width: calc(100vw - 24px);
   background: var(--panel); color: white; margin: 0; padding: 15px 19px 20px;
@@ -348,3 +349,77 @@ dialog {
   :root { --secondary: white; --line: #666; --selection: #595959; }
 }
 
+/* Devices is reachable in both workspaces, including when Show Lock is on. */
+.identity { display: flex; align-items: center; gap: 16px; min-width: 0; }
+#titles { min-width: 0; }
+#devices { flex-shrink: 0; font-size: .9375rem; }
+#devices.sharing svg { color: var(--green); }
+#joinQR { display: block; margin-inline: auto; max-width: 100%; height: auto; image-rendering: pixelated; }
+.address { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#joinAddress { flex: 1; font-size: .9375rem; }
+#copyLink, #newCode { flex-shrink: 0; }
+#panel:has(#joinQR) { width: min(398px,95vw); }
+#panel:has(#joinQR) #copyLink { padding-inline: 12px; }
+@media (max-width: 430px) {
+  #copyLink svg { display: none; }
+  #panel:has(#joinQR) #copyLink { font-size: .9375rem; }
+}
+#panel .joinActions { justify-content: space-between; }
+.codeRow { border-top: 1px solid var(--line); padding-top: 12px; }
+#joinCode { display: block; font-size: 2rem; line-height: 1.15; }
+#joinCode.inactive { font-size: 1.125rem; }
+#expires { font-size: .9375rem; color: var(--secondary); }
+body.pairing {
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+}
+body.pairing > :not(dialog) { display: none; }
+body.pairing dialog {
+  inset: auto; position: relative; max-height: none;
+  width: min(400px,100%); background: transparent; padding: 28px 14px; border: 0;
+}
+.pairing .panel-title { justify-content: center; }
+.pairing h2 { font-size: 1.75rem; }
+.pairing #content { gap: 24px; }
+.pairing #content p { text-align: center; }
+.pairing #content .address { font-size: .9375rem; color: var(--secondary); }
+#pairCode {
+  text-align: center; font-size: 2rem; font-weight: 600; min-height: 58px;
+  border-color: var(--selection);
+}
+#pairStatus:empty { display: none; }
+#content #pairStatus { color: #ff887f; }
+#pairSubmit { min-height: 46px; }
+@media (max-width: 960px) {
+  .identity { gap: 8px; }
+  #devices { padding-inline: 12px; }
+}
+@media (max-width: 740px) {
+  #devices, header #mode {
+    position: absolute; bottom: 8px; max-width: calc(50% - 88px);
+    border: 0; background: transparent; padding: 0;
+    font-size: .875rem; white-space: normal;
+  }
+  #devices { left: 12px; }
+  #devices svg { display: none; }
+  #devices.sharing { color: var(--green); }
+  header #mode { left: auto; right: 12px; }
+  header:has(#mode:not([hidden])) > .segmented { justify-self: center; }
+  #panel .actions button { padding-inline: 12px; }
+  #panel:has(#joinQR) { padding: 10px 14px; }
+  #panel:has(#joinQR) .fields { gap: 12px; }
+  #panel .joinActions { gap: 4px; padding-top: 10px; }
+}
+@media (max-width: 380px) {
+  #devices, header #mode { font-size: .8125rem; }
+  header .segmented button { padding-inline: 15px; }
+  #panel .joinActions button { padding-inline: 8px; font-size: .9375rem; }
+  #panel:has(#joinQR) h2 { font-size: 1.1875rem; }
+  #joinAddress { font-size: .875rem; }
+  #panel .line:has(#joinAddress) { flex-wrap: wrap; }
+  #joinAddress { min-width: max-content; }
+  #joinCode { font-size: 1.625rem; }
+  #newCode, #copyLink { padding-inline: 12px; font-size: .9375rem; }
+}

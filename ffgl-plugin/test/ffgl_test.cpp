@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A small offscreen macOS FFGL host. Exercise the exported ABI of the actual
-// bundle, including SDK defaults, shader compilation, textures and teardown.
+// Check the actual plugin ABI on Mac and Windows. On Mac, also run the
+// renderer through an offscreen context, including textures and teardown.
 #include <ffgl/FFGL.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <OpenGL/OpenGL.h>
+#include <dlfcn.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
 #include <thread>
 #include <vector>
 
@@ -43,12 +47,20 @@ static FFMixed pointer( void* p )
 
 int main( int argc, char** argv )
 {
+#ifdef _WIN32
+	check( argc == 2, "plugin DLL argument" );
+	HMODULE bundle = LoadLibraryA( argv[ 1 ] );
+	check( bundle != nullptr, "load TrigIT.dll" );
+	auto plugin = reinterpret_cast< FF_Main_FuncPtr >( GetProcAddress( bundle, "plugMain" ) );
+	auto setLog = reinterpret_cast< FF_SetLogCallback_FuncPtr >( GetProcAddress( bundle, "SetLogCallback" ) );
+#else
 	const bool serve = argc == 4 && !std::strcmp( argv[ 3 ], "--serve" );
 	check( argc == 3 || serve, "bundle executable and Set fixture arguments [--serve]" );
 	void* bundle = dlopen( argv[ 1 ], RTLD_NOW | RTLD_LOCAL );
 	check( bundle != nullptr, bundle ? "" : dlerror() );
 	auto plugin = reinterpret_cast< FF_Main_FuncPtr >( dlsym( bundle, "plugMain" ) );
 	auto setLog = reinterpret_cast< FF_SetLogCallback_FuncPtr >( dlsym( bundle, "SetLogCallback" ) );
+#endif
 	check( plugin && setLog, "FFGL exports" );
 	setLog( onLog );
 	auto* info = static_cast< PluginInfoStruct* >( plugin( FF_GET_INFO, {}, nullptr ).PointerValue );
@@ -61,6 +73,11 @@ int main( int argc, char** argv )
 		check( type == ( i == 0 ? FF_TYPE_FILE : i <= 2 ? FF_TYPE_BOOLEAN : i == 36 ? FF_TYPE_EVENT : FF_TYPE_TEXT ), "parameter type" );
 	}
 
+#ifdef _WIN32
+	check( plugin( FF_DEINITIALISE, {}, nullptr ).UIntValue == FF_SUCCESS, "deinitialise" );
+	check( FreeLibrary( bundle ) != 0, "unload TrigIT.dll" );
+	std::puts( "FFGL DLL exports, identity, all 37 parameters and unload passed" );
+#else
 	CGLPixelFormatAttribute attributes[] = {
 		kCGLPFAOpenGLProfile, CGLPixelFormatAttribute( kCGLOGLPVersion_GL4_Core ), CGLPixelFormatAttribute( 0 )
 	};
@@ -194,4 +211,5 @@ int main( int argc, char** argv )
 	CGLReleaseContext( context );
 	dlclose( bundle );
 	std::puts( "FFGL bundle passed" );
+#endif
 }

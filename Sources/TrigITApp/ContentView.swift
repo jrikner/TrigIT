@@ -11,7 +11,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if model.showingWelcome {
+            if let dashboard = model.dashboard {
+                DashboardSessionView(session: dashboard)
+            } else if model.showingWelcome {
                 WelcomeView()
             } else {
                 main
@@ -74,6 +76,11 @@ struct ContentView: View {
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            Button(action: model.openDashboard) {
+                Label("Dashboard", systemImage: "safari")
+            }
+            .help(model.isShowLocked ? "Turn off Show Lock to open the dashboard" : "Pause the Mac show and open the web dashboard (⇧⌘D)")
+            .disabled(model.isShowLocked)
             if model.mode == .show {
                 ShowLockButton()
             } else if model.section != .fireLog {

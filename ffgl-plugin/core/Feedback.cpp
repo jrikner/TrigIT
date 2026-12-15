@@ -201,10 +201,18 @@ bool inspect( Listeners& ports )
 	DWORD size = 0;
 	if( GetExtendedUdpTable( nullptr, &size, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0 ) != ERROR_INSUFFICIENT_BUFFER )
 		return false;
-	std::vector< unsigned char > buffer( size );
-	auto table = reinterpret_cast< MIB_UDPTABLE_OWNER_PID* >( buffer.data() );
-	if( GetExtendedUdpTable( table, &size, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0 ) != NO_ERROR )
+	// Socket churn between the size query and the snapshot can grow the
+	// table. Retry with the updated size, keeping the diagnostic bounded.
+	std::vector< unsigned char > buffer;
+	DWORD result = ERROR_INSUFFICIENT_BUFFER;
+	for( int attempt = 0; attempt < 3 && result == ERROR_INSUFFICIENT_BUFFER; ++attempt )
+	{
+		buffer.resize( size );
+		result = GetExtendedUdpTable( buffer.data(), &size, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0 );
+	}
+	if( result != NO_ERROR || buffer.size() < sizeof( DWORD ) )
 		return false;
+	auto table = reinterpret_cast< const MIB_UDPTABLE_OWNER_PID* >( buffer.data() );
 	for( DWORD i = 0; i < table->dwNumEntries; ++i )
 	{
 		const auto& row = table->table[ i ];

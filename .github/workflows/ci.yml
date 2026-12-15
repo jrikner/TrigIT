@@ -48,6 +48,10 @@ jobs:
         with:
           path: .build
           key: macos-${{ steps.swift.outputs.version }}-${{ hashFiles('Package.swift') }}
+      - name: Build the helper for native dashboard handoff tests
+        run: |
+          cmake -S ffgl-plugin -B ffgl-plugin/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+          cmake --build ffgl-plugin/build --target TrigITDashboard --parallel 3
       - run: swift build
       - run: swift test
 
@@ -83,6 +87,21 @@ jobs:
       - run: cmake -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package standalone dashboard with executable permissions
+        shell: bash
+        run: |
+          cmake --install build --prefix package/TrigITDashboard --config Release
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp ../scripts/Dashboard.cmd package/TrigITDashboard/
+            (cd package && cmake -E tar cf ../TrigITDashboard.zip --format=zip TrigITDashboard)
+          else
+            tar czf TrigITDashboard.tar.gz -C package TrigITDashboard
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: TrigIT-Dashboard-${{ runner.os }}
+          path: ffgl-plugin/TrigITDashboard.*
+          if-no-files-found: error
       # Ad-hoc signed, so an Apple silicon Mac will load it.
       - if: runner.os == 'macOS'
         run: codesign --force --sign - build/TrigIT.bundle && ditto -c -k --keepParent build/TrigIT.bundle TrigIT.bundle.zip

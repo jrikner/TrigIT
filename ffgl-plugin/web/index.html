@@ -6,16 +6,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1e1e1e">
   <meta name="color-scheme" content="dark">
-  <title>TrigIT for Resolume</title>
+  <title>TrigIT</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/qrcode.js"></script>
   <script defer src="/dashboard.js"></script>
 </head>
 <body>
   <header>
-    <div id="titles">
-      <h1 id="title">Connecting…</h1>
-      <span id="setName"></span>
+    <div class="identity">
+      <div id="titles">
+        <h1 id="title">Connecting…</h1>
+        <span id="setName"></span>
+      </div>
+      <button id="devices" data-icon="devices" aria-haspopup="dialog" aria-controls="panel" disabled>Devices</button>
     </div>
     <div class="segmented" role="group" aria-label="Workspace">
       <button id="show" disabled aria-pressed="false" aria-keyshortcuts="Meta+1">Show</button>
@@ -66,7 +70,6 @@
         <button id="import" data-icon="import" disabled>Import Set…</button>
         <input type="file" id="file" accept=".trigit,.json,application/json" hidden>
         <button id="export" data-icon="export" disabled>Export Set…</button>
-        <button id="devices" data-icon="devices" disabled>Devices…</button>
       </div>
     </aside>
 
@@ -110,6 +113,6 @@
     </div>
     <div id="content"></div>
   </dialog>
-  <noscript>Enable JavaScript to connect to the TrigIT plugin.</noscript>
+  <noscript>Enable JavaScript to connect to TrigIT.</noscript>
 </body>
 </html>

@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/jrikner/TrigIT/actions/workflows/ci.yml/badge.svg)](https://github.com/jrikner/TrigIT/actions/workflows/ci.yml)
 
-TrigIT is a small macOS app for show programmers. It listens to the show's timecode and, when the timecode enters a Song, sends that Song's cues to your other gear: Resolume, a grandMA3, or anything that takes OSC, MIDI, MIDI Show Control, Art-Net or sACN.
+TrigIT follows show timecode and fires cues in Resolume, grandMA3 and other show equipment. Use the native Mac app, the grandMA3 panel, the FFGL effect in Resolume, or a standalone dashboard on Mac, Windows or Linux.
+
+**[Open the dashboard and pair a phone or tablet](docs/dashboard.md)**. Choose **Dashboard** in the Mac app, **Open dashboard** in Resolume, or start **TrigITDashboard** on the show computer. Select **Devices → Enable Network Access** and scan the QR code. These features are in the development build.
 
 This README is the manual. Words with a capital letter (Set, Song, Action, Destination, Armed…) have one exact meaning, defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -54,7 +56,7 @@ flowchart LR
 
 ## Install
 
-TrigIT needs macOS 13 (Ventura) or later, on Apple silicon or Intel.
+The native Mac app needs macOS 13 (Ventura) or later, on Apple silicon or Intel.
 
 1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT.zip` from the newest release. Beta versions are marked "Pre-release".
 2. Double-click the zip to unpack it, and drag `TrigIT.app` into your Applications folder.
@@ -78,7 +80,11 @@ TrigIT also runs inside Resolume as an FFGL effect. **Open dashboard** gives you
 
 ### Windows (preview)
 
-TrigIT isn't on Windows yet. A preview runs in a command window and shows a status page in your browser: it follows Art-Net Timecode or LTC and fires a Set's OSC Actions. Download `TrigIT-Windows-preview.zip` from the [Releases page](https://github.com/jrikner/TrigIT/releases) and test it with [the Windows guide](docs/windows-spike.md). It needs Windows 10 or 11 (64-bit, x64). To build it from source, see [CONTRIBUTING.md](CONTRIBUTING.md#building-on-windows).
+The Windows 10 and 11 x64 preview includes **Dashboard.cmd** and **TrigITDashboard.exe**. Use **Rehearse.cmd** for the separate timing probe with OSC disabled. See the [Windows guide](docs/windows-spike.md) and [build instructions](CONTRIBUTING.md#building-on-windows).
+
+### Standalone dashboard
+
+The [dashboard guide](docs/dashboard.md) covers Mac, Windows, Linux, mobile pairing and the grandMA3 Bridge. The dashboard host follows Art-Net or Dante LTC and sends OSC. It starts disarmed. See [the build instructions](CONTRIBUTING.md#building-the-dashboard) to create a self-contained package.
 
 ### Permissions on first use
 

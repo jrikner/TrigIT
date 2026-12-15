@@ -106,11 +106,15 @@ final class LTCAudioInput {
     var onLevel: ((Float) -> Void)?
 
     private var engine: AVAudioEngine?
+    private var generation = 0
 
     /// Starts reading `channel` (0-based) of `device`. Replaces any running input.
     func start(device: AudioDeviceID, channel: Int, completion: @escaping (Error?) -> Void) {
+        generation += 1
+        let request = generation
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             DispatchQueue.main.async {
+                guard request == self.generation else { return }
                 guard granted else { return completion(StartError.microphoneAccessDenied) }
                 do {
                     try self.startEngine(device: device, channel: channel)
@@ -123,6 +127,7 @@ final class LTCAudioInput {
     }
 
     func stop() {
+        generation += 1 // Invalidate any permission request still in flight.
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil

@@ -29,9 +29,30 @@ grandMA3 is a trademark of MA Lighting Technology GmbH. Resolume is a
 trademark of Resolume B.V. TrigIT is an independent project, not affiliated
 with or endorsed by either company.
 
-The FFGL plugin (ffgl-plugin/) is built with Lua (Copyright 1994-2025
+The FFGL plugin and dashboard host are built with Lua (Copyright 1994-2025
 Lua.org, PUC-Rio; MIT license), the FFGL SDK (Copyright 2023 FreeFrame;
 BSD 3-Clause license), cpp-httplib (Copyright 2017 yhirose, MIT license),
 JSON for Modern C++ (Copyright 2013-2025 Niels Lohmann, MIT license)
 and, on Windows, GLEW (Modified BSD and MIT licenses). The build fetches
-their sources and includes their notices with the plugin.
+their sources and includes their notices with the binaries.
+
+QR Code Generator for JavaScript
+Copyright (c) 2009 Kazuhiko Arase
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

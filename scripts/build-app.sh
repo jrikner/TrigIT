@@ -14,12 +14,19 @@ VERSION="${TRIGIT_VERSION:-${TAG:-v1.0}}"
 VERSION="${VERSION#v}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 APP=build/TrigIT.app
+HELPER_BUILD=ffgl-plugin/build/mac-dashboard
 
+cmake -S ffgl-plugin -B "$HELPER_BUILD" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+cmake --build "$HELPER_BUILD" --target TrigITDashboard --parallel 3
 swift build -c release --arch arm64 --arch x86_64
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/TrigIT"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
+install -m 755 "$HELPER_BUILD/TrigITDashboard" "$APP/Contents/Helpers/TrigITDashboard"
+install -m 644 "$HELPER_BUILD/TrigIT-Notices.txt" "$APP/Contents/Resources/TrigIT-Notices.txt"
+codesign --force --sign - --options runtime "$APP/Contents/Helpers/TrigITDashboard"
 # SwiftPM links against the current SDK but records the deployment target
 # (13.0) as the SDK version, so AppKit would draw the app in its macOS 13 look,
 # with small control labels (#28). Record the SDK it was really built with.
@@ -58,4 +65,5 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 codesign --force --sign - --entitlements scripts/TrigIT.entitlements --options runtime "$APP"
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"

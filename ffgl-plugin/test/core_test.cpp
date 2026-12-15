@@ -228,6 +228,11 @@ static void dashboardTest( Socket sender, Socket receiver, const std::string& po
 		caller.join();
 	while( !receive( receiver, 0 ).empty() ) {}
 	check( stopped == 3 && !accepted( liveGo ) && receive( receiver, 100 ).empty(), "disarm takes priority under concurrent GO load" );
+	check( armCurrent(), "a normal disarm allows an intentional re-arm" );
+	core.endSession();
+	core.setArmed( true );
+	check( !armCurrent() && !accepted( liveGo ) && eventually( [ & ] { return !core.status().armed; } ),
+	       "stopping a host blocks late arm and GO requests" );
 	core.setCues( {}, port );
 	core.loadSetText( R"({"format":"TrigIT Set","version":1,"set":{"songs":[null]}})" );
 	check( eventually( [ & ] { return status()["source"] == "empty" && core.status().message == "Not a TrigIT Set file"; } ),

@@ -41,6 +41,8 @@ public:
 	void loadSetFile( const std::string& path );
 	void loadSetText( const std::string& json );
 	void setArmed( bool armed );
+	/// Disarm permanently while a standalone host drains browser connections.
+	void endSession();
 	/// Cues typed into the host instead of a Set file: a time ("hh:mm:ss:ff") and
 	/// a target (a Resolume column number, or an OSC address and arguments)
 	/// each, sent to `oscPort` on this computer. If any is filled in, the Cues

@@ -83,6 +83,20 @@ final class UDPSender {
     private var pending: [ConnectionKey: [Pending]] = [:]
     private var lastPendingID: UInt64 = 0
 
+    /// A cue waiting for a network route must not be sent after handoff.
+    func cancelPending() {
+        queue.sync {
+            for connection in connections.values {
+                connection.cancel()
+            }
+            connections.removeAll()
+            for requests in pending.values {
+                for request in requests { request.finish(SendError.connectionFailed("Dashboard opened")) }
+            }
+            pending.removeAll()
+        }
+    }
+
     /// Sends `bytes` as one datagram. `completion` runs on the main queue with
     /// nil on success. A new connection waits until it is ready so the first
     /// send is not raced against setup.
@@ -148,9 +162,10 @@ final class UDPSender {
             port: NWEndpoint.Port(rawValue: key.port)!,
             using: parameters
         )
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection else { return }
             self.queue.async {
+                guard self.connections[key] === connection else { return }
                 switch state {
                 case .ready:
                     self.flushPending(key, on: connection)

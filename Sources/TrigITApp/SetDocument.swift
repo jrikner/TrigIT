@@ -277,3 +277,59 @@ extension ShowModel {
         }
     }
 }
+
+extension ShowModel {
+    /// Only an explicit Apply in the browser creates a return file. Keep an
+    /// unimported or unreadable result as a separate document for recovery.
+    func reviewDashboardChanges(_ session: DashboardSession) {
+        let files = FileManager.default
+        defer {
+            if !files.fileExists(atPath: session.returned.path) {
+                try? files.removeItem(at: session.directory)
+            }
+        }
+        guard files.fileExists(atPath: session.returned.path) else { return }
+        do {
+            var edited = try SetFile.read(from: session.returned)
+            if edited == session.original {
+                try files.removeItem(at: session.returned)
+                return
+            }
+            if session.canImport(into: set, at: documentURL) {
+                let alert = NSAlert()
+                alert.messageText = "Import dashboard changes into “\(setTitle)”?"
+                alert.informativeText = "The dashboard Set has \(edited.songs.count) Songs and \(edited.destinations.count) Destinations. Importing saves the changes here. You can undo the import."
+                alert.addButton(withTitle: "Import Changes")
+                alert.addButton(withTitle: "Keep Separate")
+                let importChanges = alert.runModal() == .alertFirstButtonReturn
+                if importChanges, session.canImport(into: set, at: documentURL) {
+                    edited.id = set.id
+                    keepVersion()
+                    history.record(before: set, at: now)
+                    replaceSet(edited)
+                    scheduleSave()
+                    saveNow()
+                    warnAboutSetProblems(edited)
+                    record("Imported dashboard changes")
+                    if documentProblem == nil {
+                        try files.removeItem(at: session.returned)
+                        return
+                    }
+                }
+            }
+        } catch {
+            record("Couldn’t import the dashboard Set. \(error)", isError: true)
+        }
+
+        let folder = Self.applicationSupport.appendingPathComponent("Dashboard Copies", isDirectory: true)
+        let copy = folder.appendingPathComponent("Dashboard \(UUID().uuidString.prefix(8)).trigit")
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try files.moveItem(at: session.returned, to: copy)
+            record("Dashboard edits kept in \(copy.path)")
+            NSWorkspace.shared.activateFileViewerSelecting([copy])
+        } catch {
+            NSWorkspace.shared.activateFileViewerSelecting([session.returned])
+        }
+    }
+}

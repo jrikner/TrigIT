@@ -9,6 +9,37 @@ if (!$Package) {
     $Package = if (Test-Path "$PSScriptRoot/TrigITWindows.exe") { $PSScriptRoot } else { "TrigIT-Windows" }
 }
 
+function Test-Dashboard {
+    $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path "./TrigITDashboard.exe").Path)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    foreach ($arg in @("--port", "0", "--artnet-port", "0", "--stdin-control", "--no-browser",
+                       "--rehearsal", "--set", (Resolve-Path "./windows-spike-example.trigit").Path)) {
+        $start.ArgumentList.Add($arg)
+    }
+    $hostProcess = [Diagnostics.Process]::Start($start)
+    try {
+        $line = $hostProcess.StandardOutput.ReadLineAsync()
+        if (!$line.Wait(15000) -or $line.Result -notmatch '^READY (http://127\.0\.0\.1:\d+/)$') {
+            throw "Dashboard did not start"
+        }
+        $base = $Matches[1]
+        $headers = @{ "X-TrigIT" = "1" }
+        $live = Invoke-RestMethod "$($base)api/status" -Headers $headers -NoProxy -TimeoutSec 3
+        $access = Invoke-RestMethod "$($base)api/access" -Headers $headers -NoProxy -TimeoutSec 3
+        if ($live.armed -or !$live.options.rehearsal -or $live.source -ne "file" -or $access.enabled) {
+            throw "Unexpected initial dashboard state"
+        }
+        $hostProcess.StandardInput.Close()
+        if (!$hostProcess.WaitForExit(5000) -or $hostProcess.ExitCode -ne 0) { throw "Dashboard did not stop" }
+        Write-Output "Passed dashboard startup, local-only access, rehearsal and clean shutdown."
+    } finally {
+        if (!$hostProcess.HasExited) { $hostProcess.Kill(); $hostProcess.WaitForExit() }
+        $hostProcess.Dispose()
+    }
+}
+
 function Test-Preview([bool]$DryRun) {
     $id = [Guid]::NewGuid().ToString("N")
     $fixture = "smoke-$id.trigit"
@@ -97,6 +128,7 @@ try {
     if ($IsWindows) { $env:Path = "$env:SystemRoot\System32;$env:SystemRoot" }
     ./TrigITWindows.exe --help
     if ($LASTEXITCODE -ne 0) { throw "Preview could not start" }
+    Test-Dashboard
     Test-Preview -DryRun $true
     Test-Preview -DryRun $false
     Write-Output "Passed both checks. Dry run sent nothing. Live playback sent exactly one correct OSC packet to this PC."

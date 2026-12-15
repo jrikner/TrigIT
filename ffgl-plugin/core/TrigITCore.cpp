@@ -224,6 +224,7 @@ struct Core::Impl
 	std::atomic< bool > running{ true };
 	std::deque< std::shared_ptr< Command > > commands;
 	std::atomic< bool > inhibit{ false }; // Stop output even mid-batch on a Disarm.
+	bool ending = false; // Guarded by mutex, prevents late re-arming during teardown.
 	std::atomic< uint64_t > disarms{ 0 };
 	std::shared_ptr< const std::string > webStatus, webSet;
 
@@ -530,7 +531,7 @@ struct Core::Impl
 		if( cmd->op == "arm" && result == OK )
 		{
 			std::lock_guard< std::mutex > lock( mutex );
-			if( !hasPendingArmed && ( commands.empty() || commands.front()->op != "disarm" ) )
+			if( !ending && !hasPendingArmed && ( commands.empty() || commands.front()->op != "disarm" ) )
 				inhibit = false;
 		}
 		publishStatus();
@@ -751,9 +752,20 @@ void Core::setCues( const std::vector< std::pair< std::string, std::string > >& 
 void Core::setArmed( bool armed )
 {
 	std::lock_guard< std::mutex > lock( impl->mutex );
+	if( impl->ending && armed )
+		return;
 	if( !armed )
 		impl->stopOutput();
 	impl->pendingArmed = armed, impl->hasPendingArmed = true;
+}
+
+void Core::endSession()
+{
+	std::lock_guard< std::mutex > lock( impl->mutex );
+	impl->ending = true;
+	impl->stopOutput();
+	impl->pendingArmed = false;
+	impl->hasPendingArmed = true;
 }
 
 std::string Core::dashboardStatus() const
@@ -797,6 +809,8 @@ std::string Core::dashboardCommand( const std::string& input )
 		}
 		else
 		{
+			if( impl->ending )
+				return reject( "Dashboard session ended." );
 			if( ( command->op == "arm" || command->op == "go" ) && before != impl->disarms )
 				return reject( "Cancelled by Disarm." );
 			if( impl->commands.size() >= 8 || ( !impl->commands.empty() && impl->commands.front()->op == "disarm" ) )

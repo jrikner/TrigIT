@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace trigit
 {
@@ -14,7 +15,7 @@ class Dashboard
 {
 public:
 	/// Use port 0 for an ephemeral port in tests.
-	explicit Dashboard( std::shared_ptr< Core > core, uint16_t port = 7318 );
+	explicit Dashboard( std::shared_ptr< Core > core, uint16_t port = 7318, std::string host = "FFGL" );
 	~Dashboard();
 	Dashboard( const Dashboard& ) = delete;
 	Dashboard& operator=( const Dashboard& ) = delete;

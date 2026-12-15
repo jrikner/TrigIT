@@ -2,7 +2,13 @@
 
 Originally created by Jonathan Rikner
 
-The preview runs in a command window and shows its status in your browser.
+## Dashboard or timing probe
+
+In the development build, double-click **Dashboard.cmd** or **TrigITWindows.exe** to open the full dashboard. You can also drop a Set onto **Dashboard.cmd**, or run `TrigITWindows --dashboard "My Set.trigit"`. It starts disarmed. Select **Devices** for phone access. For setup, recording, rehearsal and backups, see the [dashboard guide](dashboard.md).
+
+The steps below cover the separate timing probe. Run one engine at a time. Both use local TCP port 7319 by default.
+
+The timing probe runs in a command window and shows its status in your browser.
 It listens for timecode, fires a Set's OSC messages and measures timing.
 Test reports help guide development of the Windows app ([issue #1](https://github.com/jrikner/TrigIT/issues/1)).
 

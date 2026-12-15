@@ -57,7 +57,7 @@ For redundancy, select Art-Net with Dante backup or Dante with Art-Net backup. F
 
 ### Phone or tablet
 
-The dashboard starts on loopback only. In **Edit → Devices** on the host computer, enable access and open a displayed link on a trusted private network. Enter the session key if prompted. A paired device has full show control. HTTP is unencrypted. Keep the link private and turn access off after use. This closes the secondary port and invalidates the key.
+In Show or Edit on the host computer, choose **Devices → Enable Network Access**. Scan the QR code or open the displayed address on a second device and enter the six-digit code. It works once for five minutes. **New Code** adds another device and **Reset Link** revokes old access. **Stop Sharing** closes the network port. A paired device has full show control over unencrypted HTTP. Use a trusted private network. See the [dashboard guide](../docs/dashboard.md) for all platforms.
 
 ## Checking the signal
 
@@ -67,7 +67,7 @@ The dashboard starts on loopback only. In **Edit → Devices** on the host compu
 
 ## Build
 
-Needs CMake 3.20 and a C++17 compiler (Xcode, or Visual Studio 2022). The build fetches pinned versions of Lua 5.4.8, the FFGL SDK, cpp-httplib and JSON for Modern C++ from GitHub. All browser assets are embedded.
+Needs CMake 3.20 and a C++17 compiler (Xcode, or Visual Studio 2022). The build fetches pinned versions of Lua 5.4.8, the FFGL SDK, cpp-httplib and JSON for Modern C++ from GitHub, plus qrcode-generator from npm. All browser assets are embedded.
 
 ```
 cd ffgl-plugin
@@ -78,9 +78,11 @@ ctest --test-dir build -C Release --output-on-failure
 
 The plugin is `build/TrigIT.bundle` or `build/Release/TrigIT.dll`. To build a universal Mac bundle, add `"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"` to the configure command. CMake ad-hoc signs the Mac bundle. Linux builds the engine, dashboard and their tests. On Windows, keep TrigIT-Notices.txt with the DLL.
 
-`core` exercises Art-Net input and OSC output over loopback. On macOS, `ffgl` also loads the compiled bundle, checks all 37 parameters, opens and clears a Set, and renders into an offscreen framebuffer. It compares all RGBA bytes with the input before and after toggling the overlay. It skips if OpenGL 4.1 is unavailable.
+`core` exercises Art-Net input and OSC output over loopback. On Mac and Windows, `ffgl` loads the compiled plugin, checks its identity and all 37 parameters, and unloads it. On Mac it also opens and clears a Set and renders into an offscreen framebuffer. It compares all RGBA bytes with the input before and after toggling the overlay. It skips if OpenGL 4.1 is unavailable.
 
 The other suites cover generated Dante LTC, two-way failover, OSC column feedback, local UDP diagnostics, dashboard permissions and shutdown. On an idle test Mac with ports 6454 and 7318 free, `python3 test/plugin_smoke.py` tests the real bundle, HTTP commands, arm synchronization, rehearsal, recorded takes and failover using host-only synthetic multicast. Close other copies of TrigIT before this test.
+
+For a loopback check across the console and browser engines, install Lua 5.4 and LuaSocket, then run `python3 test/ma3_bridge.py`. It records two simultaneous column presses, opens the resulting Set in the standalone host and feeds it Art-Net frames from the console's Bridge encoder. It accepts a path to a built dashboard executable as an optional argument.
 
 ## How it is made
 

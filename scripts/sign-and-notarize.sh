@@ -19,9 +19,11 @@ ZIP=build/TrigIT.zip
 scripts/build-app.sh
 
 codesign --force --timestamp --options runtime \
+    --sign "$TRIGIT_SIGNING_IDENTITY" "$APP/Contents/Helpers/TrigITDashboard"
+codesign --force --timestamp --options runtime \
     --entitlements scripts/TrigIT.entitlements \
     --sign "$TRIGIT_SIGNING_IDENTITY" "$APP"
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"

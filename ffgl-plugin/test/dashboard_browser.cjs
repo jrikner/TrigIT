@@ -93,7 +93,22 @@ async function test(browser, udp) {
       await capture(width);
     }
     await page.setViewportSize(desktop);
-    const access = await api('access','on');
+    await page.click('#devices');
+    await page.click('#enableAccess');
+    await page.waitForSelector('#disableAccess');
+    const access = await api('access');
+    assert.equal(access.host, 'FFGL');
+    if (access.urls.length) {
+      await page.waitForSelector('#joinQR');
+      assert.equal(await page.textContent('#joinCode'), access.code);
+      assert.equal(await page.textContent('#joinAddress'), access.urls[0]);
+      const canvas = await page.locator('#joinQR').evaluate(node => node.toDataURL().split(',')[1]);
+      fs.writeFileSync('build/actual-qr.png', Buffer.from(canvas,'base64'));
+      // Compare only a digest, keeping the session key out of screenshots and logs.
+      fs.writeFileSync('build/actual-qr.sha256', require('node:crypto').createHash('sha256')
+        .update(access.urls[0] + '#key=' + access.key).digest('hex'));
+    }
+    await page.click('#close');
     try {
       const mobile = await createPage({viewport:{width:390,height:844}, hasTouch:true, isMobile:true});
       await mobile.goto('http://127.0.0.1:' + access.port + '/#key=' + access.key);
@@ -103,6 +118,18 @@ async function test(browser, udp) {
       await page.waitForSelector('#arm:visible');
       assert.equal((await api('status')).armed, false);
       await mobile.close();
+
+      const tablet = await createPage({viewport:{width:768,height:1024}, hasTouch:true, isMobile:true});
+      // Loopback can be either listener. A 401 from the first status poll opens the code form.
+      const before = errors.length;
+      await tablet.goto('http://127.0.0.1:' + access.port + '/');
+      await tablet.waitForSelector('#pairCode');
+      if (errors.length === before + 1 && errors[before].includes('401')) errors.pop();
+      await tablet.fill('#pairCode',access.code);
+      await tablet.tap('#pairSubmit');
+      await tablet.waitForSelector('#arm:visible');
+      assert.equal((await api('access')).code, '');
+      await tablet.close();
     } finally {
       await api('access','off');
     }

@@ -79,7 +79,7 @@ final class ShowModel: ObservableObject {
 
     @Published private(set) var set: ShowSet {
         // Keep streaming exactly the DMX universes the Set uses.
-        didSet { dmxStreamer.update(for: set) }
+        didSet { if dashboard == nil { dmxStreamer.update(for: set) } }
     }
     @Published private(set) var playhead: Timecode?
     @Published private(set) var frameRate: FrameRate?
@@ -136,6 +136,9 @@ final class ShowModel: ObservableObject {
     @Published var openingSetName: String?
     @Published var showingWelcome = false
     @Published var showingNewSetSetup = false
+    @Published private(set) var dashboard: DashboardSession?
+    var quittingDashboard = false
+    private static let dashboardDisarmed = "TrigIT.dashboardDisarmed"
 
     // Set file (see SetDocument.swift).
     /// Where the Set is saved; nil when it couldn't be opened and isn't saved anywhere yet.
@@ -235,7 +238,7 @@ final class ShowModel: ObservableObject {
         // Relaunched after a crash, maybe mid-show: follow the show straight away.
         // A normal launch starts disarmed, so nothing fires before you arm.
         if openLastDocument() {
-            setArmed(true)
+            if !UserDefaults.standard.bool(forKey: Self.dashboardDisarmed) { setArmed(true) }
             if UserDefaults.standard.bool(forKey: Self.showLockedKey) {
                 isShowLocked = true
                 mode = .show
@@ -255,6 +258,8 @@ final class ShowModel: ObservableObject {
     // MARK: Armed
 
     func setArmed(_ armed: Bool) {
+        guard !armed || dashboard == nil else { return }
+        if armed { UserDefaults.standard.removeObject(forKey: Self.dashboardDisarmed) }
         if armed, simulator.isPlaying, !allowSimulatorWhileArmed(arming: true) { stop() }
         apply(engine.setArmed(armed))
         if !armed {
@@ -319,7 +324,7 @@ final class ShowModel: ObservableObject {
     /// Runs an edit to the Set unless Show Lock is on; records it for undo
     /// and saves it.
     private func edit(_ change: (inout ShowSet) -> Void) {
-        guard !isShowLocked else { return }
+        guard !isShowLocked, dashboard == nil else { return }
         let before = set
         change(&set)
         guard set != before else { return }
@@ -702,6 +707,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func startArtNet() {
+        guard dashboard == nil else { return }
         guard case .artNet(let interface) = choice(of: .artNet) else { return }
         do {
             try artNetInput.start(interface: interface)
@@ -717,6 +723,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func startMTC() {
+        guard dashboard == nil else { return }
         guard case .mtc(let id) = choice(of: .mtc) else { return }
         midiParser = MIDIParser()
         mtcDecoder = MTCDecoder()
@@ -747,6 +754,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func startNotes() {
+        guard dashboard == nil else { return }
         noteInput.disconnect()
         noteParser = MIDIParser()
         guard let id = noteSourceID else { return }
@@ -756,6 +764,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func receiveNotes(_ bytes: [UInt8]) {
+        guard dashboard == nil else { return }
         for message in noteParser.parse(bytes) {
             apply(engine.handleMIDI(message))
         }
@@ -770,6 +779,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func startLTC() {
+        guard dashboard == nil else { return }
         guard case .ltc(let uid, let channel) = choice(of: .ltc) else { return }
         guard let device = audioInputDevices.first(where: { $0.uid == uid }) else {
             record("LTC device is not connected; waiting for it", isError: true)
@@ -783,6 +793,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func updateDante(rebind: Bool = false) {
+        guard dashboard == nil else { return }
         let route = choice(of: .dante)?.danteRoute
         if !rebind, let danteInput, danteInput.route == route { return }
         danteInput = nil
@@ -871,6 +882,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func tick() {
+        guard dashboard == nil else { return }
         if danteLevel != nil, now - lastDantePacket > ShowEngine.sourceLossTime { danteLevel = nil }
         if let role = role(of: .simulator), !isArmed || simulatorAllowedWhileArmed, let reading = simulator.reading(at: now), reading.timecode != lastFedTimecode {
             lastFedTimecode = reading.timecode
@@ -890,6 +902,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func feed(_ reading: TimecodeReading, from role: SourceRole) {
+        guard dashboard == nil else { return }
         sourceReadings[role] = reading
         apply(engine.handle(reading, from: role))
     }
@@ -1048,6 +1061,7 @@ final class ShowModel: ObservableObject {
     }
 
     private func deliver(_ message: Action.Message, actionID: ActionID?, to destination: Destination, summary: String) {
+        guard dashboard == nil else { return }
         let timecode = playhead
         let firingID = lastFiring?.id
         let finish = { [weak self] (error: String?) in
@@ -1199,4 +1213,90 @@ final class ShowModel: ObservableObject {
 
     /// The Set created on first launch, to try things with straight away.
     static let exampleSet = ShowSet.example
+}
+
+// MARK: Web dashboard
+
+extension ShowModel {
+    func openDashboard() {
+        if let dashboard {
+            if let url = dashboard.url, !dashboard.stopping { NSWorkspace.shared.open(url) }
+            return
+        }
+        guard !isShowLocked, !showingWelcome, openingSetName == nil,
+              !showingNewSetSetup, !showingVersions, !showingMA3Export else { return }
+        if isArmed {
+            let alert = NSAlert()
+            alert.messageText = "Disarm the Mac show and open the dashboard?"
+            alert.informativeText = "The simulator and native inputs will stop. The dashboard starts disarmed and sends OSC only."
+            alert.addButton(withTitle: "Disarm and Open")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        saveNow()
+        do {
+            let session = try DashboardSession(set: set, document: documentURL, executable: DashboardSession.helper)
+            // A crash during handoff must not arm the native engine on relaunch.
+            UserDefaults.standard.set(true, forKey: Self.dashboardDisarmed)
+            setArmed(false)
+            stop()
+            dashboard = session
+            timer?.invalidate()
+            timer = nil
+            artNetInput.stop()
+            danteInput = nil
+            ltcInput.stop()
+            midiInput.disconnect()
+            noteInput.disconnect()
+            destinationChecker.stop()
+            sender.cancelPending()
+            dmxStreamer.pause()
+            record("Mac show paused for the web dashboard")
+            try session.launch { url in
+                NSWorkspace.shared.open(url)
+            } ended: { [weak self] failure in
+                self?.finishDashboard(failure)
+            }
+        } catch {
+            finishDashboard("Couldn’t open the dashboard. \(error.localizedDescription)")
+        }
+    }
+
+    private func finishDashboard(_ problem: String?) {
+        if let session = dashboard {
+            reviewDashboardChanges(session)
+            dashboard = nil
+            if !quittingDashboard {
+                // Start with no remembered reading, current Song or armed state.
+                engine = ShowEngine(set: set, armed: false)
+                currentSongID = nil
+                playhead = nil
+                frameRate = nil
+                alert = nil
+                sourceReadings = [:]
+                healthySources = []
+                liveSource = .primary
+                lastFiring = nil
+                unsentSongID = nil
+                destinationStatuses = [:]
+                ltcLevel = 0
+                danteLevel = nil
+                dmxStreamer.update(for: set)
+                restartInputs()
+                startNotes()
+                startClock()
+                startDestinationChecks()
+                record("Dashboard stopped. Mac show disarmed.")
+            }
+        }
+        if let problem {
+            record(problem, isError: true)
+            let alert = NSAlert()
+            alert.messageText = "Web Dashboard"
+            alert.informativeText = problem
+            alert.runModal()
+        }
+        if quittingDashboard { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
 }

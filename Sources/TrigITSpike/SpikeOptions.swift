@@ -42,6 +42,7 @@ public struct SpikeOptions: Equatable, Sendable {
         Originally created by Jonathan Rikner
 
         Usage:
+          TrigITWindows --dashboard [set.trigit]   open the interactive dashboard, initially disarmed
           TrigITWindows <set.trigit> [options]   follow timecode and fire the Set's OSC Actions
           TrigITWindows --list-devices            list audio inputs for --ltc-device
 

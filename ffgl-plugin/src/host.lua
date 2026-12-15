@@ -87,7 +87,7 @@ local function send(event)
     local song, action, destination = state.names[event.song] or "?", event.action, event.destination
     local what = ("%s to %s"):format(song, clipped(tostring(destination.name)))
     if action.type ~= "osc" then
-        report(what .. " not sent: the FFGL plugin sends OSC only", "error", song, event)
+        report(what .. " not sent: this engine sends OSC only", "error", song, event)
         return
     end
     local bytes, reason = host.osc(action.osc)

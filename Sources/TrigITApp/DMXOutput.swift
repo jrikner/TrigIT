@@ -29,7 +29,12 @@ final class DMXSocketSender {
 
     private var sockets: [String: Int32] = [:]
 
-    deinit { sockets.values.forEach { close($0) } }
+    deinit { closeSockets() }
+
+    func closeSockets() {
+        sockets.values.forEach { close($0) }
+        sockets.removeAll()
+    }
 
     func send(_ bytes: [UInt8], to host: String, port: UInt16, interface: String?) throws {
         var address = sockaddr_in()
@@ -117,6 +122,13 @@ final class DMXStreamer {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Release every active pulse before yielding the show to another engine.
+    func pause() {
+        mixer = DMXPulseMixer<UniverseKey>()
+        update(for: ShowSet())
+        sender.closeSockets()
     }
 
     /// Streams exactly the universes the Set uses on Destinations with a DMX output.

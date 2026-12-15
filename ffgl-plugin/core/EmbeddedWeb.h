@@ -8,4 +8,5 @@ namespace trigit
 extern const char dashboard_html[];
 extern const char dashboard_css[];
 extern const char dashboard_js[];
+extern const char dashboard_qr[];
 }
