@@ -5,15 +5,21 @@
 
 local M = {}
 
-M.USAGE = 'TrigIT accepts: "open", "start", "arm", "disarm", "toggle", "fire <Song>", "stop", "screen <n>", "quit"'
+M.USAGE = 'TrigIT accepts: "open", "start", "arm", "disarm", "toggle", "fire <Song>", "go <Song>", "stop", "record <column>", "panic", "screen <n>", "quit"'
 
-local PLAIN = { open = true, start = true, arm = true, disarm = true, toggle = true, stop = true, quit = true }
+local PLAIN = { open = true, start = true, arm = true, disarm = true, toggle = true, stop = true, quit = true, panic = true }
 
 function M.parse(text)
     text = (text or ""):match("^%s*(.-)%s*$")
     if text == "" then return { verb = "open" } end
     local verb, rest = text:match("^(%S+)%s*(.*)$")
     verb = verb:lower()
+    if verb == "record" then
+        local column = rest:match("^%d+$") and math.tointeger(tonumber(rest))
+        if not column or column < 1 or column > 2147483647 then return nil, 'record needs a positive column number' end
+        return { verb = verb, column = column }
+    end
+    if verb == "go" then verb = "fire" end
     if verb == "fire" then
         local song = rest:match('^"(.*)"$') or rest
         if song == "" then return nil, 'fire needs a Song name, as in "fire Intro"' end

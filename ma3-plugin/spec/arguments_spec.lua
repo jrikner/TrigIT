@@ -18,6 +18,15 @@ describe("plugin arguments", function()
         assert.same({ verb = "fire", song = "Intro" }, arguments.parse('fire "Intro"'))
     end)
 
+    it("accepts GO, Record and immediate panic", function()
+        assert.same({ verb = "fire", song = "Opening" }, arguments.parse("GO Opening"))
+        assert.same({ verb = "record", column = 32 }, arguments.parse("record 32"))
+        assert.same({ verb = "panic" }, arguments.parse("PANIC"))
+        for _, invalid in ipairs({ "record", "record 0", "record -1", "record 1.1", "record 2147483648", "GO" }) do
+            assert.is_nil(arguments.parse(invalid))
+        end
+    end)
+
     it("reads a screen number", function()
         assert.same({ verb = "screen", screen = 2 }, arguments.parse("Screen 2"))
         local result, why = arguments.parse("screen two")

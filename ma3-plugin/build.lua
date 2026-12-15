@@ -7,8 +7,8 @@
 -- tag (TRIGIT_PLUGIN_VERSION=0.9.0-beta.1 lua build.lua) and ships that build,
 -- uncommitted. Not TRIGIT_VERSION, which the Mac app's scripts read.
 
-local MODULES = { "json", "commands", "trigit_plan", "ma3", "timecode", "engine", "live", "artnet", "arguments", "view", "setedit" }
-local VERSION = os.getenv("TRIGIT_PLUGIN_VERSION") or "0.1.0"
+local MODULES = { "json", "commands", "trigit_plan", "ma3", "timecode", "engine", "live", "artnet", "arguments", "view", "setedit", "feedback" }
+local VERSION = os.getenv("TRIGIT_PLUGIN_VERSION") or "0.2.0"
 
 local function read(path)
     local file = assert(io.open(path, "rb"))

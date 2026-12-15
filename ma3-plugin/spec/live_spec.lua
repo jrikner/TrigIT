@@ -81,11 +81,56 @@ describe("the Show Engine on the console", function()
             texts(show)[4])
     end)
 
-    it("fires by hand even while disarmed", function()
-        local show = live.new(set(), "25", function() return 7 end, false)
+    it("blocks manual Start and Stop until armed", function()
+        local songs = set()
+        songs.songs[1].stopActions = songs.songs[1].startActions
+        local show = live.new(songs, "25", function() return 7 end, false)
+        show:fire("1", 1000)
+        show:fireStop("1", 1000)
+        assert.same({}, show:take())
+        show:setArmed(true)
         show:fire("1", 1000)
         assert.same({ 'SendOSC 7 "/go,i,1"', 'SendMIDI "Note" 1/60 100', "DMXUniverse 2.1 At Decimal8 255" }, show:take())
         assert.same("Intro fired by hand", texts(show)[5])
+    end)
+
+    it("cancels unsent commands and releases dispatched MIDI notes and DMX pulses on Disarm", function()
+        local show = live.new(set(), "25", function() return 7 end, true)
+        show:fire("1", 0)
+        show:setArmed(false)
+        assert.same({}, show:take())
+        show:setArmed(true)
+        show:fire("1", 1)
+        assert.equal(3, #show:take())
+        show:setArmed(false)
+        assert.same({ 'SendMIDI "Note" 1/60 0', "Off DMXUniverse 2.1" }, show:take())
+        show:tick(2)
+        assert.same({}, show:take())
+    end)
+
+    it("mutes automatic, manual and delayed OSC, MIDI and DMX output during Rehearsal", function()
+        local songs = set()
+        songs.songs[1].stopActions = songs.songs[1].startActions
+        local show = live.new(songs, "25", function() return 7 end, true, { rehearsal = true })
+        play(show, "00:59:59:20", 10, 0)
+        assert.equal("1", show.engine.currentSong)
+        assert.matches("Rehearsal", table.concat(texts(show), " "))
+        assert.same({}, show:take())
+        show:fire("1", 1)
+        show:fireStop("1", 2)
+        show:tick(3)
+        assert.same({}, show:take())
+        show:setArmed(false)
+        assert.same({}, show:take())
+    end)
+
+    it("advances or delays in frames, including drop-frame boundaries", function()
+        local show = live.new(set(), "25", function() return 7 end, true, { offset = 2 })
+        assert.equal("01:00:00:00", show:follow(ma3.seconds("00:59:59:23", "25"), 10))
+        assert.equal(3, #show:take())
+        local delayed = live.new({}, "29.97 DF", nil, false, { offset = -1 })
+        assert.equal("00:00:59:29", delayed:follow(ma3.seconds("00:01:00:02", "29.97 DF"), 0))
+        assert.equal("23:59:59:29", delayed:follow(0, 1))
     end)
 
     it("logs the Stop when the slot stops moving, and keeps only the newest entries", function()
@@ -152,14 +197,14 @@ describe("the slot bridge mode sends", function()
             local now = from + i / 25
             source:tick(now)
             for _, role in ipairs(roles) do
-                if source:feed(3600 + now, now, role) then sent[#sent + 1] = role end
+                if source:follow(3600 + now, now, role) then sent[#sent + 1] = role end
             end
         end
         return sent
     end
 
     it("is the primary while it runs, the backup once it is lost, and the backup while both run again", function()
-        local source = live.source("25")
+        local source = live.new({}, "25", nil, false)
         local sent = run(source, 0, 1, { "primary", "backup" })
         assert.are.same({ "primary" }, { sent[1] })
         assert.is_falsy(table.concat(sent, " "):find("backup"))
@@ -171,7 +216,7 @@ describe("the slot bridge mode sends", function()
     end)
 
     it("is the primary again after timecode stops", function()
-        local source = live.source("25")
+        local source = live.new({}, "25", nil, false)
         run(source, 0, 1, { "primary", "backup" })
         run(source, 1, 2, { "backup" })
         source:tick(10)

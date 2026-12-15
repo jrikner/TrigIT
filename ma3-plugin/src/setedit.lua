@@ -7,6 +7,7 @@
 
 local json = require("json")
 local plan = require("trigit_plan")
+local timecode = require("timecode")
 
 local edit = {}
 
@@ -178,6 +179,30 @@ function edit.preset(preset, values)
     if preset.address then return preset.address:format(table.unpack(numbers)), "1" end
     local command = preset.command:format(table.unpack(numbers))
     return "/cmd", '"' .. command:gsub('[\\"]', "\\%0") .. '"'
+end
+
+-- Slot updates may skip frames. Leave four frames for playback to enter
+-- the Song where space permits, ending before the next Song or midnight.
+function edit.record(set, position, column, destination, rate)
+    if not position then return nil, "Record needs moving timecode" end
+    local d = edit.destinationNamed(set, destination or "Resolume")
+    if not d or not d.usesOSC then return nil, "Choose an existing OSC Destination" end
+    local n = math.tointeger(tonumber(column))
+    if not n or n < 1 or n > 2147483647 then return nil, "Enter a positive column number" end
+    local name = ("Column %d @ %s"):format(n, position)
+    local first = timecode.index(position, rate)
+    local last = math.min(first + 3, timecode.index(timecode.fromIndex(-1, rate), rate))
+    for _, song in ipairs(set.songs) do
+        if song.start and song.start > position then
+            last = math.min(last, timecode.index(song.start, rate) - 1)
+        end
+    end
+    local song, why = edit.putSong(set, nil, name, position, timecode.fromIndex(last, rate))
+    if not song then return nil, why end
+    local action, problem = edit.addAction(set, song.id, d.name, "osc",
+        ("/composition/columns/%d/connect"):format(n), "1", "start")
+    if not action then edit.deleteSong(set, song.id); return nil, problem end
+    return song
 end
 
 return edit

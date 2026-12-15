@@ -1,13 +1,13 @@
 # TrigIT for grandMA3
 
-A grandMA3 plugin that runs a TrigIT Set on the console, in one of two modes (`docs/adr/0003-ma3-plugin-modes.md`):
+Run a TrigIT Set on grandMA3 with the native panel, or send slot timecode to another TrigIT engine.
 
-- **Standalone** (#47): its panel loads a Set (a `.trigit` file), follows a timecode slot with TrigIT's Show Engine, and sends the Set's OSC, MIDI note and DMX pulse Actions while Armed.
-- **Bridge** (#46): it sends the timecode slot to the TrigIT Mac app as Art-Net Timecode, and the Mac app fires.
+- **Standalone** follows the console's timecode slots and sends OSC, MIDI note and DMX pulse Actions while Armed.
+- **Bridge** forwards Art-Net Timecode to an FFGL effect, the standalone companion or the Mac app. The receiving engine owns its Set and controls its own output.
 
-It can also import a Set (`.trigit` or CSV) as a Timecode Show, so MA's own timecode engine fires the Actions without the plugin running (#30).
+**Version 0.2.0 changes arming behavior.** Manual GO and Stop Song now require Armed. Bridge starts paused until you explicitly start it. Disarm before editing a Set or changing settings. The packaged Lua adapter has been exercised against a simulated station. Earlier panel versions were checked on onPC 2.5.1. The updated panel still needs verification on onPC and a console.
 
-Tested on **grandMA3 onPC 2.5.1** (macOS), not yet on a console (spike #43). It is written for 2.5; older versions may refuse the plugin file.
+An imported Timecode Show runs independently of the plugin. **Switch off its AutoStart before rehearsing or using the panel for that Set.** Rehearsal and DISARM control only this plugin.
 
 ## Install
 
@@ -20,23 +20,17 @@ Tested on **grandMA3 onPC 2.5.1** (macOS), not yet on a console (spike #43). It 
 
 ## The panel
 
-Run the plugin (tap it, or type `Plugin <n>`). It opens the TrigIT panel:
+Tap the plugin or type `Plugin <n>` to open its panel. It opens disarmed.
 
-![The TrigIT panel on onPC, following timecode](docs/panel-running.png)
-
-- **Top:** the Playhead (the timecode on the slot, grey while timecode is lost), the current Song with how far into it you are (`0:02 of 4:00`), the next Song and when it starts (`DJ Pull-up starts in 59:58`), and **Armed**. Tap Armed to arm or disarm; it turns red when armed. The panel opens disarmed.
-- **Status line:** the Set, the slot and frame rate it follows, and whether timecode is running; with a Backup slot, whether it is following the Primary or the Backup. It becomes a red banner for an alert: timecode lost, the Primary lost and running on the Backup, a CSV Set (which can only be imported), or an imported Timecode Show on the same slot that would fire the same Actions a second time:
-
-  ![The panel with timecode lost](docs/panel-warning.png)
-
-- **Songs:** the Set's Songs and their spans. The current Song is green with `>`; Songs that fired are grey and marked `(fired)`. Tap a Song to send its Start or Stop Actions by hand, even while disarmed, or to edit it. With more than ten Songs, the list follows the current one.
-- **Recent fires:** what happened, newest first: Songs Entered and Ended, each Action sent, Jumps, Stops and Dropouts. An Action that was not sent is red, with why.
-- **Set:** Load Set (a `.trigit` file from the folders below; the panel remembers it, with its settings, in the show's global variables, and loads it next time), New Set, Add Song, and Show Lock (below).
-- **Settings:** the timecode slot and frame rate to follow, a Backup slot (None by default) that TrigIT follows if the first slot's timecode stops, as the Mac app's Backup Timecode Source, and the mode: Standalone, or Bridge with the bridge computer's IP address (or a broadcast address). Changing any of them disarms TrigIT. MA reads the incoming frame rate but doesn't pass it on to plugins, so set it here: TrigIT needs it to place each Song's end to the frame.
-- **Stop Song:** send the current Song's Stop Actions, even while disarmed.
-- **Import Show:** write the Set as a Timecode Show (below), with the panel's slot and frame rate as defaults.
-- **Compact:** shrink the panel to the Playhead, the current Song, Armed and the status line, small enough to keep open next to the console's own views; **Full** brings the rest back. The console stays usable around the panel. Drag it by its title bar: each size reopens where you left it.
-- **Quit:** stop TrigIT. It disarms, stops following timecode and sends nothing until you run the plugin again. The panel stays, saying TrigIT stopped: close it with its ✖.
+- **Playhead** displays the selected slot with your frame offset applied. Follow the current Song, its progress, the countdown to the next Song and the recent firing log. The status banner reports lost timecode, Backup takeover and conflicting imported Timecode Shows.
+- **Settings** selects the Primary slot, a different optional Backup slot and the rate. Both slots must carry matching timecode. An offset from −300 to +300 frames shifts both sources, including forwarded Bridge timecode. A positive offset fires earlier. Apply compensation in only one engine.
+- **Rehearsal** mutes the plugin’s OSC, MIDI, DMX and Bridge output. Select Standalone, enable Rehearsal and tap **Arm test** to run timecode or GO. Intended Actions appear in the log. Disarm and confirm **Exit Rehearsal** to return to live operation. The mode is remembered in the show.
+- **GO** opens a numbered list of all Songs, including those outside the ten visible rows. Choosing a Song fires its Start Actions. Tapping a visible row also offers manual Start or Stop. **Stop Song** sends Stop Actions for the current Song. All of these require Armed and respect Rehearsal.
+- **DISARM** cancels unsent Actions and stops forwarding immediately. It releases MIDI notes and DMX pulses already started by this plugin. A receiving dashboard may still have its own Backup Source or manual controls active. Disarm it separately.
+- **Diagnostics** shows slot activity, the selected source, offset and mode. In Standalone it also checks OSC output enablement, matching lines, receiver addresses and SendCommand. In Bridge it reports the target, sent frames and any socket error. A local configuration check cannot establish receipt on another machine.
+- **Set** opens the editor, file picker and Show Lock. **Record column** captures the live Playhead into a new Song. **Import Show** writes a separate Timecode Show. It is unavailable during Rehearsal.
+- **Compact** keeps the Playhead, Song, arming button and status visible beside the console's other views. Tap the active arm control to disarm. Use **Full** to restore the larger panel. Drag the title bar to move either size.
+- **Quit** disarms and stops the plugin. Close its stopped panel with ✖.
 
 The panel sends OSC on the In & Out line named `TrigIT <Destination>` (an import makes it), or else the first line with the Destination's IP and port. Closing the panel with its ✖ only hides it: TrigIT keeps following timecode and, while Armed, keeps sending. Run the plugin again to reopen the panel on the same Set, Armed state and log. Use **Quit** to stop it.
 
@@ -46,15 +40,28 @@ Use the panel or an imported Timecode Show for a Set, not both: both fire the sa
 
 ## Making and editing a Set
 
-The console can make a Set on its own, no Mac needed:
+Disarm and turn off Show Lock before editing. The console can create and edit the entire Set locally.
 
 - **Set > New Set** makes an empty Set and saves it in the library's `trigit` folder.
 - **Set > Add Song**, or tap a Song and **Edit**: its Name, Start and End (hh:mm:ss:ff). **Start = Playhead** and **End = Playhead** take the timecode on the slot now, so you can play the track and press at the right moments. **Delete** removes the Song.
 - **Actions** in the Song's dialog lists its Actions; tap one to remove it. **Add Action** offers the Mac app's presets (Resolume: launch column, launch clip, clear layer, clear composition, next and previous column, tempo resync; grandMA3: Go+ executor and command, over OSC), or type an OSC message, MIDI note or DMX pulse as in the CSV columns. A new Destination asks for its IP address and port.
 
-The same rules as the Mac app apply: a Song needs a name, its End can't be before its Start, and no two Songs share a frame. Every change is saved to the Set's file at once, and the running show takes it without firing anything, Armed or not. The file is the Mac app's own format: it opens there unchanged, and fields the console doesn't edit are kept.
+The same rules as the Mac app apply: a Song needs a name, its End can't be before its Start, and no two Songs share a frame. Each edit updates the Set file immediately without firing Actions. The file is the Mac app's own format: it opens there unchanged, and fields the console doesn't edit are kept.
 
-**Show Lock** (Set > Show Lock) makes the Set read-only for the show, as in the Mac app: no editing, while arming and firing still work. The status line says so, and the panel remembers it.
+**Record column** captures the offset Playhead before opening the dialog. Enter the Resolume column and an OSC Destination. With moving timecode, the plugin records a Song with an OSC Start Action `/composition/columns/<N>/connect` and integer argument `1`. Its span covers up to four frames to accommodate skipped slot updates. It ends before the next Song or midnight. Stopped timecode, occupied frames, invalid columns and missing Destinations are rejected. Recording never triggers the column. Use this manual stamp even on a station without LuaSocket.
+
+**Show Lock** in the Set menu protects loading, editing, capture, import, settings, Bridge configuration and Rehearsal mode. Arming, disarming, diagnostics and manual firing remain available. Disarm before changing Show Lock.
+
+### Automatically capture Resolume column feedback
+
+1. Load a writable copy of your Set in **Standalone**, disarm the plugin and turn off Show Lock. Choose an existing OSC Destination for playback.
+2. On the console, choose **Record column → OSC feedback**. Enter the exact sender IPv4 address, a dedicated UDP port (default 7001) and the Destination name. Use a port between 1024 and 65535, excluding timecode ports 4321 and 6454 and the Destination’s own outgoing OSC port.
+3. Configure the sender to send `/composition/columns/<N>/connect` presses to this station on the feedback port. Tap **Start listening**. The plugin binds on all local IPv4 interfaces and filters by the chosen sender IP. Use a trusted show network. The IP filter does not authenticate devices.
+4. Play timecode and trigger the columns. The recording count tracks qualifying presses while the active slot is healthy. Tap **Review** to stop listening and inspect the captured frames. **Review later** keeps the unsaved take with the listener closed. **Apply all** adds the Songs and saves once. **Discard** or **DISARM** drops the take.
+
+Only positive OSC integer or float values and boolean true count. Bundles are accepted. Simultaneous columns share a Song, and repeated presses of the same column at the same frame are counted once. The console records against the offset Playhead, ignoring bundle timestamps. Overlap with existing Songs blocks the whole take. Inspect the Set before arming.
+
+The listener opens only on explicit request. A take stays in memory and stops at 256 presses. The plugin reads up to eight datagrams per loop, each up to 8192 bytes. It ignores oversized or deeply nested bundles. Arming and settings changes are blocked until you apply or discard. If LuaSocket or the requested port is unavailable, the panel reports the problem. These controls have been simulated with mocked LuaSocket calls and need a console test.
 
 ## Commands
 
@@ -64,13 +71,15 @@ Put these in a macro, on an executor or on the command line, with the plugin's n
 |---|---|
 | `Plugin TrigIT` or `Plugin TrigIT "open"` | Open the panel |
 | `Plugin TrigIT "start"` | Start TrigIT, disarmed, without opening the panel. Does nothing if it runs already. |
-| `Plugin TrigIT "arm"`, `"disarm"`, `"toggle"` | Arm or disarm |
-| `Plugin TrigIT "fire Intro"` | Send that Song's Start Actions, even while disarmed. The name isn't case-sensitive. |
-| `Plugin TrigIT "stop"` | Send the current Song's Stop Actions |
+| `Plugin TrigIT "arm"`, `"disarm"`, `"toggle"` | Arm or disarm Standalone, or start and stop Bridge |
+| `Plugin TrigIT "panic"` | Disarm immediately and stop Bridge |
+| `Plugin TrigIT "record 17"` | While disarmed, stamp column 17 at the live Playhead using the existing OSC Destination named Resolume |
+| `Plugin TrigIT "go Intro"` or `"fire Intro"` | Fire Start Actions while Armed. Names are case-insensitive. Use the panel for duplicate names. |
+| `Plugin TrigIT "stop"` | Fire Stop Actions for the current Song while Armed |
 | `Plugin TrigIT "screen 2"` | Open the panel on screen 2 from now on. If it is open, close it and open it again to move it. |
 | `Plugin TrigIT "quit"` | Stop TrigIT, as the Quit button does |
 
-They act on the running TrigIT. If it isn't running, any command but `quit` starts it first, with the Set, slot and mode it remembers, and only `open` (or no command) opens the panel. Each command says what it did in the System Monitor. In bridge mode the Mac app arms and fires, so `arm`, `fire` and `stop` say so and do nothing.
+They act on the running TrigIT. If it isn't running, any command but `quit` starts it first, with the Set, slot and mode it remembers, and only `open` (or no command) opens the panel. Each command says what it did in the System Monitor. In Bridge mode, GO and Stop Song belong to the receiving engine.
 
 ## Starting with the show
 
@@ -78,9 +87,14 @@ Loading a show ends every plugin, TrigIT too, and MA3 has no hook to start one w
 
 ## Bridge mode
 
-![The panel in bridge mode, before the redesign in #97](docs/panel-bridge.png)
+1. On the receiving computer, open the [FFGL dashboard](http://127.0.0.1:7318/) or [standalone companion](http://127.0.0.1:7319/). Load the Set and select Art-Net Timecode. Leave the receiver disarmed.
+2. On the desk, choose **Settings** and select matching Primary and Backup slots, rate and offset. Leave the offset at zero if compensation is already set on the receiver.
+3. Choose **Bridge**, enter the receiver's IPv4 address and tap **Use Bridge**. Use `127.0.0.1` only when running onPC and the receiver on the same machine. Avoid sharing UDP 6454 with another unicast listener.
+4. Tap **Start Bridge** with Rehearsal off. Check the desk's **Diagnostics** and the Playhead on the receiving dashboard. Rehearse on the receiver before arming live Actions.
 
-The plugin sends each new frame on the slot to the Mac as an ArtTimeCode packet (UDP 6454, stream 0), with LuaSocket. With a Backup slot set, it switches to the Backup's frames as the engine does: once the Primary has been still for 0.25 s, and back to the Primary only after timecode stops; the status line says when it sends from the Backup. In the Mac app, choose Art-Net Timecode as the Timecode Source. The panel shows the frames sent. It still loads a Set and runs the engine, always disarmed, so you can see the Song the Mac should be in. Arming and firing are on the Mac.
+Bridge sends each new active slot frame as an ArtTimeCode packet on UDP 6454, stream 0. Both the panel and Bridge follow the same engine. The Backup takes over after the Primary is still for 0.25 seconds. If the Backup remains healthy, the Primary waits for a Stop before taking over again.
+
+The link carries timecode only. Transfer the Set separately. HTTP hosting, port-owner diagnostics and Dante LTC decoding run on the receiver. The native Lua panel does not open a dashboard server or decode a Dante stream. A receiver configured with Dante backup may continue firing after the Bridge is stopped.
 
 It is not frame-accurate: MA updates a slot about 24 times a second, so the Mac gets about 20 frames a second, with steps of one or two frames. That is within the Mac engine's Jump tolerance, but firing can be up to two frames later than from the source itself. MA also runs the slot on for its afterroll (0.5 s) when timecode stops.
 
@@ -105,7 +119,9 @@ The Mac app writes the same Sequence and Timecode as XML files the console impor
 
 OSC needs an interface: if Menu > In & Out > OSC shows Interface "None", choose one there. The summary says so.
 
-## What was checked on onPC 2.5.1
+## Earlier onPC 2.5.1 checks
+
+These historical results and the [earlier panel screenshot](docs/panel-running.png) predate 0.2.0. Disarmed manual firing and automatic Bridge start have since been removed.
 
 - The panel: Load Set, Timecode, Fire Song and Import Show open their dialogs and work; Armed toggles; the panel stays live while its loop runs at about 30 Hz.
 - Closing the panel (#94): with the panel closed and Armed, the slot's generator running across 01:00:00:00 Entered Intro and sent its Action; running the plugin again reopened the panel on the same run with that log. Quit disarmed and stopped it, with the panel left open saying so. A changed run token (as after a re-import or a show load) stopped the loop; its panel now stays, saying so (removing it while a dialog was open crashed onPC, #100).
@@ -148,6 +164,7 @@ The panel runs the Mac app's Show Engine, with the same rules. It has no Start o
 - `src/commands.lua`: every MA3 command the plugin writes, formatted in one place.
 - `src/engine.lua` and `src/timecode.lua`: TrigIT's Show Engine ported from `Sources/TrigITEngine/ShowEngine.swift` (#47). Pure Lua. `spec/engine_spec.lua` ports the Swift engine tests one for one.
 - `src/live.lua`: the engine on the console: slot seconds in, MA commands and the panel's log out. Pure Lua.
+- `src/feedback.lua` handles opt-in OSC feedback, in-memory takes and proposed Set changes.
 - `src/artnet.lua`: ArtTimeCode packets for bridge mode. Pure Lua.
 - `src/json.lua`: a small JSON decoder and encoder for `.trigit` files.
 - `src/arguments.lua`: reads the commands above. Pure Lua.
@@ -164,7 +181,7 @@ The panel runs the Mac app's Show Engine, with the same rules. It has no Start o
 cd ma3-plugin && busted && lua build.lua --check
 ```
 
-You need Lua 5.4 (the MA3 runs 5.4.8) and `luarocks install busted`. The adapter has no unit tests: check it on onPC with the procedure below.
+You need Lua 5.4 (the MA3 runs 5.4.8) and `luarocks install busted`. The packaged adapter tests simulate MA API calls, clocks, dialogs, sockets and file writes. Check native behavior separately on onPC.
 
 ## Checking on onPC
 
@@ -174,7 +191,9 @@ You need Lua 5.4 (the MA3 runs 5.4.8) and `luarocks install busted`. The adapter
 4. Send Art-Net Timecode from 00:59:58:00 to that machine from any Art-Net timecode generator, and check that `/composition/columns/1/connect 1` arrives at 01:00:00:00.
 5. Import a changed Set and check that the Timecode and Sequence were replaced, not added.
 6. Switch off the Timecode's AutoStart, Load Set the example in the panel, arm it, and send the timecode again: the panel shows the Playhead and Intro, and the message arrives once. With AutoStart on, the status line warns.
-7. Tap Settings, choose Bridge and an address where something listens on UDP 6454 (the Mac app with Art-Net Timecode as its source), send the timecode again, and check that it follows and that the panel counts frames sent.
+7. Disarm. Enable Rehearsal and Arm test. Verify logged GO and timecode Actions with no physical output, then press DISARM. Check that subsequent GO is blocked.
+8. With a copy of the Set and moving timecode in a gap, record a column. Reload the Set and check the new Song and Action. Turn on Show Lock and verify the Set and settings are protected.
+9. Turn off Show Lock and exit Rehearsal. Follow the Bridge setup above. Stop the Primary with the Backup moving, verify the receiver continues, then stop both and verify a return to the Primary. Press DISARM and verify forwarding stops.
 
 ## The plan
 

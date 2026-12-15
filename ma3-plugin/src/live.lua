@@ -16,12 +16,14 @@ Live.__index = Live
 
 -- `set` as engine.new takes it; `rate` one of timecode.RATES; `lineFor(destination)`
 -- the In & Out OSC line number for a Set Destination, or nil if it has none.
-function live.new(set, rate, lineFor, armed)
+function live.new(set, rate, lineFor, armed, options)
+    options = options or {}
     local names = {}
     for _, song in ipairs(set.songs or {}) do names[song.id] = song.name end
     return setmetatable({
         engine = engine.new(set, armed), rate = rate, lineFor = lineFor, names = names,
-        log = {}, outbox = {}, later = {}, fired = {}, positions = {},
+        log = {}, outbox = {}, queued = {}, later = {}, releases = {}, fired = {}, positions = {},
+        offset = options.offset or 0, rehearsal = options.rehearsal == true,
     }, Live)
 end
 
@@ -51,9 +53,11 @@ function Live:send(event, now)
         end
     end
     local what = ("%s: %s to %s"):format(song, describe(event.action), destination.name)
+    if self.rehearsal then what = "Rehearsal · " .. what end
     if not command then return self:note(what .. " not sent: " .. release, true) end
+    if self.rehearsal then return self:note(what .. " (muted)") end
     self.outbox[#self.outbox + 1] = command
-    if type(release) == "table" then self.later[#self.later + 1] = { at = now + release.after, command = release.command } end
+    if type(release) == "table" then self.queued[#self.queued + 1] = { at = now + release.after, command = release.command } end
     self:note(what)
 end
 
@@ -83,20 +87,23 @@ end
 -- A reading of a slot: `seconds` of timecode at clock time `now`, from the
 -- "primary" (default) or "backup" slot. Only a new frame is a reading, so a
 -- slot that has stopped moving goes quiet: tick() finds the Stop, and the
--- engine switches to the other slot if that one is still running.
+-- engine switches to the other slot if that one is still running. Return
+-- only the active Playhead, so Bridge and the panel cannot disagree.
 function Live:follow(seconds, now, role)
     role = role or "primary"
     local position = timecode.fromSeconds(seconds, self.rate)
+    if self.offset ~= 0 then position = timecode.fromIndex(timecode.index(position, self.rate) + self.offset, self.rate) end
     if position == self.positions[role] then return end
     self.positions[role] = position
     self:apply(self.engine:handle({ timecode = position, frameRate = self.rate, timestamp = now }, role), now)
+    if role == self.engine.liveSource then return position end
 end
 
 function Live:tick(now)
     self:apply(self.engine:tick(now), now)
     for i = #self.later, 1, -1 do
         if self.later[i].at <= now then
-            self.outbox[#self.outbox + 1] = table.remove(self.later, i).command
+            self.releases[#self.releases + 1] = table.remove(self.later, i).command
         end
     end
 end
@@ -107,31 +114,36 @@ function Live:updateSet(set)
     self.engine:updateSet(set)
 end
 
-function Live:setArmed(armed) self:apply(self.engine:setArmed(armed), 0) end
-function Live:fire(id, now) self:apply(self.engine:fire(id), now) end
-function Live:fireStop(id, now) self:apply(self.engine:fireStop(id), now) end
+-- Disarm cancels presses that have not left the queue. Only notes and
+-- pulses already handed to MA need a release, even if not yet due.
+function Live:setArmed(armed)
+    if not armed then
+        self.outbox, self.queued = {}, {}
+        for _, release in ipairs(self.later) do self.releases[#self.releases + 1] = release.command end
+        self.later = {}
+    end
+    self:apply(self.engine:setArmed(armed), 0)
+end
+
+-- Engine:fire is shared with hosts that allow manual firing while disarmed.
+-- This console requires Armed for every press, including command-line GO.
+function Live:fire(id, now)
+    if not self.engine.isArmed then return self:note("Disarmed · GO blocked", true) end
+    self:apply(self.engine:fire(id), now)
+end
+
+function Live:fireStop(id, now)
+    if not self.engine.isArmed then return self:note("Disarmed · Stop Song blocked", true) end
+    self:apply(self.engine:fireStop(id), now)
+end
 
 -- The commands to run now, in order; each is returned once.
 function Live:take()
-    local out = self.outbox
-    self.outbox = {}
+    local out = self.releases
+    for _, command in ipairs(self.outbox) do out[#out + 1] = command end
+    for _, release in ipairs(self.queued) do self.later[#self.later + 1] = release end
+    self.outbox, self.queued, self.releases = {}, {}, {}
     return out
 end
-
--- Bridge mode: which slot's frames go to the Mac. An engine with no Set
--- decides, so the Backup takes over and hands back as on the Mac app: once the
--- Primary is lost, and back only after both stop.
-local Source = {}
-Source.__index = Source
-
-function live.source(rate) return setmetatable({ engine = engine.new(), rate = rate }, Source) end
-
--- True if this reading, as for Live:follow, is from the slot to send.
-function Source:feed(seconds, now, role)
-    self.engine:handle({ timecode = timecode.fromSeconds(seconds, self.rate), frameRate = self.rate, timestamp = now }, role)
-    return role == self.engine.liveSource
-end
-
-function Source:tick(now) self.engine:tick(now) end
 
 return live
