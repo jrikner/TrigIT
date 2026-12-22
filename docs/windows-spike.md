@@ -12,7 +12,7 @@ It takes about 20 minutes. You need a Windows 10 or 11 PC and at least one of:
 
 ## 1. Download
 
-1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT-Windows-preview.zip` from the newest release. While the repository is private, you must be signed in to GitHub and have accepted your invitation to it.
+1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT-Windows-preview.zip` from the newest release.
 2. Right-click the zip, choose **Extract All…**, and extract it to a folder, for example `C:\TrigIT-Windows`.
 
 The folder holds `TrigITWindows.exe`, the Swift runtime files it needs (the `.dll` files: keep them next to the `.exe`), an example Set `windows-spike-example.trigit`, and this guide.
@@ -99,8 +99,6 @@ Add a comment on [issue #1](https://github.com/jrikner/TrigIT/issues/1) and drag
 | `--duration <seconds>` | Stop by itself after this long, instead of waiting for Ctrl+C. |
 | `--ui-port <port>` | The port of the browser page at `http://127.0.0.1:<port>/`; `0` turns the page off. Default: 7319. |
 | `--no-browser` | Serve the page but don't open the browser. |
-
-The zip also has `ci-smoke-report.txt`: the report from GitHub's own test run on a cloud Windows machine, for comparison.
 
 ## What the report means
 

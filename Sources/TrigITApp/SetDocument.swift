@@ -29,6 +29,8 @@ extension ShowModel {
     private static let maxRecentDocuments = 10
     /// Changes are written this long after the last edit (and at once on quit).
     private static let saveDelay = 0.3
+    /// After a failed save, how long until the next try.
+    private static let saveRetryDelay = 5.0
     /// While editing, a previous version is kept at most this often.
     private static let versionInterval: TimeInterval = 120
 
@@ -65,7 +67,7 @@ extension ShowModel {
     }
 
     func open(_ url: URL) {
-        saveNow()
+        saveNow(closing: true)
         do {
             let loaded = try SetFile.read(from: url)
             history.reset()
@@ -181,16 +183,22 @@ extension ShowModel {
     // MARK: Autosave
 
     func scheduleSave() {
+        scheduleSave(after: Self.saveDelay)
+    }
+
+    private func scheduleSave(after delay: Double) {
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in
             Task { @MainActor in self?.saveNow() }
         }
         pendingSave = save
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.saveDelay, execute: save)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: save)
     }
 
-    /// Writes any unsaved change now.
-    func saveNow() {
+    /// Writes any unsaved change now. If that fails it is tried again until it
+    /// works; when `closing` (the Set is going away) there is no next try, so
+    /// the changes are kept as a previous version instead.
+    func saveNow(closing: Bool = false) {
         guard let save = pendingSave else { return }
         save.cancel()
         pendingSave = nil
@@ -201,8 +209,16 @@ extension ShowModel {
             if let last = lastVersionSaved, Date().timeIntervalSince(last) < Self.versionInterval { return }
             keepVersion()
         } catch {
-            documentProblem = "Couldn't save \(documentURL.lastPathComponent): \(error.localizedDescription). Changes are kept in TrigIT until saving works again."
-            record(documentProblem!, isError: true)
+            let problem = "Couldn't save \(documentURL.lastPathComponent): \(error.localizedDescription). Changes are kept in TrigIT until saving works again."
+            // Once, not on every try.
+            if documentProblem != problem { record(problem, isError: true) }
+            documentProblem = problem
+            if closing {
+                keepVersion()
+                record("The unsaved changes to \(documentURL.lastPathComponent) are in its Previous Versions", isError: true)
+            } else {
+                scheduleSave(after: Self.saveRetryDelay)
+            }
         }
     }
 
