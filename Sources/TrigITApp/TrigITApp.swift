@@ -6,7 +6,12 @@ import SwiftUI
 @main
 struct TrigITApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = ShowModel()
+    @StateObject private var model: ShowModel
+
+    init() {
+        SingleInstance.claimOrExit() // before ShowModel looks for a crash
+        _model = StateObject(wrappedValue: ShowModel())
+    }
 
     var body: some Scene {
         WindowGroup("TrigIT") {
