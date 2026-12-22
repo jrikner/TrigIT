@@ -134,6 +134,40 @@ final class FiringRulesTests: XCTestCase {
         XCTAssertEqual(timeline.sends.map(\.action), [startA])
     }
 
+    /// A late network packet, or grandMA3 correcting its clock by 2-4 frames.
+    func testASmallStepBackAtASongsStartOrEndFiresNothingAgain() {
+        for back in 1...4 {
+            let timeline = makeTimeline()
+            timeline.play(from: "01:00:09:20", frames: 6) // up to 01:00:10:00, B's first frame
+            let start = tc("01:00:10:00").frameIndex(at: .fps25)
+            timeline.play(from: Timecode(frameIndex: start - back, rate: .fps25).description, frames: back + 5)
+            timeline.play(frames: 246) // to 01:00:20:01, just past B's end
+            let end = tc("01:00:20:01").frameIndex(at: .fps25)
+            timeline.play(from: Timecode(frameIndex: end - back, rate: .fps25).description, frames: back + 5)
+            XCTAssertEqual(timeline.fired.filter { $0 == songB.id }.count, 1, "back \(back)")
+            XCTAssertEqual(timeline.ended.filter { $0 == .ended(songB.id, .playedPastEnd) }.count, 1, "back \(back)")
+            XCTAssertFalse(timeline.events.contains { if case .jumped = $0 { return true } else { return false } })
+        }
+    }
+
+    func testTimecodeThatStaysAFewFramesBehindIsFollowedAgain() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:05:00", frames: 10)
+        for _ in 0..<10 { timeline.play(from: "01:00:05:07", frames: 1) }
+        XCTAssertEqual(timeline.events.last { if case .playheadMoved = $0 { return true } else { return false } },
+                       .playheadMoved(tc("01:00:05:07")))
+    }
+
+    func testPlayingBackwardsIsFollowedFrameByFrameOnceItIsClear() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:15:20", frames: 1)
+        timeline.clearEvents()
+        for frame in (0..<20).reversed() { timeline.play(from: "01:00:15:\(frame < 10 ? "0" : "")\(frame)", frames: 1) }
+        let moves = timeline.events.filter { if case .playheadMoved = $0 { return true } else { return false } }
+        XCTAssertEqual(moves.count, 16, "the first four frames back are ignored, the rest followed")
+        XCTAssertEqual(moves.last, .playheadMoved(tc("01:00:15:00")))
+    }
+
     func testPlayingBackwardsOutOfTheStartIsNotEnding() {
         let timeline = makeTimeline()
         timeline.play(from: "01:00:10:05", frames: 1)

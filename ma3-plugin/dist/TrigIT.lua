@@ -838,6 +838,12 @@ local engine = {}
 -- How far, in frames, the Playhead may land from where natural playback
 -- would have put it before the move counts as a Jump.
 engine.JUMP_TOLERANCE_FRAMES = 5
+-- A step back of up to this many frames is ignored while it lasts no longer
+-- than BACKSTEP_TIME: a late network packet, or a console correcting its clock,
+-- must not leave a Song and Enter it again. One frame less than the Jump
+-- tolerance, so an ignored step is never a Jump.
+engine.BACKSTEP_FRAMES = 4
+engine.BACKSTEP_TIME = 0.25
 -- A gap longer than this (but shorter than the Stop time) is a Dropout.
 engine.DROPOUT_THRESHOLD = 0.2
 -- A Timecode Source with no reading for longer than this is lost.
@@ -879,6 +885,8 @@ function engine.new(set, armed)
         timecodeSong = nil, -- the Song whose span contains the Playhead
         stoppedAt = nil, -- where timecode was at a Stop, until the next reading
         lastReading = nil, -- the last reading followed, from the live source
+        backstepSince = nil, -- when the readings now ignored as a small step back began
+        isReversing = false, -- playing backwards, so stepping back is its normal course
         lastReadings = {}, -- the last reading from each source
         healthy = {},
         resumedAt = nil, -- when timecode last started arriving after silence or a Stop
@@ -966,12 +974,32 @@ function Engine:isJump(previous, reading)
         > engine.JUMP_TOLERANCE_FRAMES / math.min(from, to)
 end
 
+-- Whether `reading` is a small step back from the Playhead to be ignored:
+-- until timecode catches up, or goes on being behind for BACKSTEP_TIME.
+function Engine:isBackstep(reading)
+    local previous = self.lastReading
+    if not previous or not self.playhead or self.isReversing or reading.frameRate ~= previous.frameRate
+        or reading.timestamp - previous.timestamp > engine.DROPOUT_THRESHOLD
+        or reading.timestamp - (self.backstepSince or reading.timestamp) > engine.BACKSTEP_TIME then
+        return false
+    end
+    local behind = timecode.index(self.playhead, reading.frameRate) - timecode.index(reading.timecode, reading.frameRate)
+    return behind >= 1 and behind <= engine.BACKSTEP_FRAMES
+end
+
 function Engine:follow(reading)
     local events = {}
     if reading.frameRate ~= self.frameRate then
         self.frameRate = reading.frameRate
         events[#events + 1] = { kind = "frameRateChanged", frameRate = reading.frameRate }
     end
+
+    if self:isBackstep(reading) then
+        self.backstepSince = self.backstepSince or reading.timestamp
+        self.lastReading = reading
+        return events
+    end
+    self.backstepSince = nil
 
     local jumped = false
     local restarted = self.stoppedAt ~= nil
@@ -988,6 +1016,11 @@ function Engine:follow(reading)
             jumped = true
             events[#events + 1] = { kind = "jumped", from = previous.timecode, to = reading.timecode }
         end
+        if reading.timecode ~= previous.timecode then
+            self.isReversing = not jumped and reading.timecode < previous.timecode
+        end
+    else
+        self.isReversing = false
     end
     self.isStopped = false
 
