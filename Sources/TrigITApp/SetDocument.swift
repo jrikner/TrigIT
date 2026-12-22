@@ -95,6 +95,30 @@ extension ShowModel {
         }
     }
 
+    static let windowID = "main"
+    static var reopenWindow: (() -> Void)?
+    /// A file opened from the Finder, until `openFileFromFinder` takes it.
+    static var fileToOpen: URL?
+
+    /// Opens the Set double-clicked in the Finder. A stray double-click must not
+    /// swap the Set of a running show, so Show Lock refuses it and Armed asks.
+    func openFileFromFinder() {
+        guard let url = Self.fileToOpen else { return }
+        Self.fileToOpen = nil
+        let name = url.lastPathComponent
+        if url.standardizedFileURL == documentURL?.standardizedFileURL {
+            showingWelcome = false
+        } else if isShowLocked {
+            ArmedWarning.tell("Show Lock is on", detail: "Turn it off to open \(name).")
+        } else if isArmed {
+            ArmedWarning.ask("Open \(name) while Armed?",
+                             detail: "It replaces the open Set, and TrigIT stays Armed: its Songs will fire.",
+                             confirm: "Open") { [weak self] in self?.open(url) }
+        } else {
+            open(url)
+        }
+    }
+
     func chooseAndOpen() {
         guard !isShowLocked else { return }
         let panel = NSOpenPanel()

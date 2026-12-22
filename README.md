@@ -55,7 +55,7 @@ flowchart LR
 
 TrigIT needs macOS 13 (Ventura) or later, on Apple silicon or Intel.
 
-1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT.zip` from the newest release. Beta versions are marked "Pre-release".
+1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT.zip` from the newest release. Beta versions are marked "Pre-release"; [the release notes](docs/release-notes) say what is new in each and what to test.
 2. Double-click the zip to unpack it, and drag `TrigIT.app` into your Applications folder.
 3. Open TrigIT. The app is signed and notarized by Apple, so macOS opens it without warnings.
 
@@ -73,7 +73,7 @@ Each release also has `TrigIT-MA3-plugin.zip`: the plugin that runs a Set on a g
 
 ### Resolume plugin (preview)
 
-TrigIT also runs inside Resolume as an FFGL effect, with no second app: it follows Art-Net Timecode and fires cues typed into the effect, or a Set's OSC Actions. It is untested in Resolume so far, and sends OSC only. See [the plugin's guide](ffgl-plugin/README.md).
+TrigIT also runs inside Resolume as an FFGL effect, with no second app: it follows Art-Net Timecode and fires cues typed into the effect, or a Set's OSC Actions. It sends OSC only, and is untested in Resolume so far: try it on a rehearsal machine first. Each release has it as `TrigIT-Resolume-plugin-macOS.zip` and `TrigIT-Resolume-plugin-Windows.zip`. See [the plugin's guide](ffgl-plugin/README.md).
 
 ### Windows (preview)
 
@@ -114,7 +114,7 @@ Other ways to start, all on the Welcome screen: **Open Example** creates a small
 
 ### Set files
 
-A Set is one readable JSON file (`.trigit`). It saves itself a moment after every change and on quit; there is no Save command. File menu: New Set, Open Set, Open Recent, Save As, Show in Finder. Edit → Undo/Redo covers every change to the Set.
+A Set is one readable JSON file (`.trigit`). It saves itself a moment after every change and on quit; there is no Save command. File menu: New Set, Open Set, Open Recent, Save As, Show in Finder. Double-clicking a Set in the Finder opens it too; while Armed, TrigIT asks first, and Show Lock blocks it. Edit → Undo/Redo covers every change to the Set.
 
 File → **Previous Versions…** lists the versions TrigIT kept: one when the Set is opened and one every two minutes while you edit, up to 100, stored in `~/Library/Application Support/TrigIT/Versions`. Restore any of them; the current Set is kept as a version first.
 
@@ -272,6 +272,10 @@ These rules decide when Actions go out. The **Playhead** is the timecode positio
 - **Stop:** timecode goes silent on every source for longer than the Stop time (2 s by default), as when Ableton's transport stops. A Stop is not Ending: nothing is sent, and the Song stays current. But it is re-armed: if timecode resumes inside the same Song, its Start Actions are sent again. If timecode resumes somewhere else, that counts as a Jump.
 - **Dropout:** a gap in timecode longer than 0.2 s but shorter than the Stop time. It is logged and never re-fires a Song.
 - **Jump:** timecode arriving more than 5 frames away from where normal playback would be: a skip forward or back, or starting mid-show. A Jump into a Song is Entering; a Jump out of one Ends nothing.
+- **Small steps back:** timecode stepping back by 4 frames or less is ignored for up to 0.25 s, so a late network packet or a console correcting its clock never fires a Song twice. If it stays behind, or keeps playing backwards, TrigIT follows it.
+- **MTC:** moving the playhead in your player while it is stopped only shows the new position. Songs fire once it plays.
+- **LTC:** after a Jump, the first frame counts once the next one confirms it, so a click on the line can't fire a Song. Jumps are followed one frame later; normal playback isn't delayed.
+- **Art-Net Timecode:** TrigIT follows the first sender it hears until that one has been silent for 1 s. It ignores any other sender or stream meanwhile, and says so in the Fire Log.
 
 Timecode between Songs belongs to no Song: nothing is sent there.
 
@@ -319,9 +323,11 @@ Every switch is written to the Fire Log.
 
 ### If TrigIT quits or crashes mid-show
 
+While Armed, TrigIT asks before it quits (⌘Q, closing the window, or logging out of the Mac). Songs go on firing while the question is open.
+
 If TrigIT crashes or is force-quit, the next launch reopens the last Set straight away, Armed, following the same Timecode Sources. The first timecode it hears inside a Song counts as Entering, so that Song's Start Actions go out once more, on purpose, to bring the devices back in sync. After a normal quit, the next launch shows the Welcome screen.
 
-To have macOS relaunch TrigIT within seconds of a crash, install the launch agent. It also starts TrigIT at login; quitting with ⌘Q leaves it quit. Download the install script from this repository and run it (it expects TrigIT in /Applications):
+To have macOS relaunch TrigIT within seconds of a crash, install the launch agent. It also starts TrigIT at login; quitting with ⌘Q leaves it quit. Quit TrigIT, then download the install script from this repository and run it (it expects TrigIT in /Applications):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/jrikner/TrigIT/main/scripts/install-launch-agent.sh

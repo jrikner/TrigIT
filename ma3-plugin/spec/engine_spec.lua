@@ -773,6 +773,42 @@ describe("Set edits, Fire Stop and frame rates while a Song is current", functio
     end)
 end)
 
+describe("a small step back", function()
+    local function make()
+        return timeline({ songs = { song("1", "A", "01:00:10:00", "01:00:20:00") }, destinations = {}, stopTime = 2 }, "25", true)
+    end
+    local function step(position, frames) return timecode.fromIndex(timecode.index(position, "25") + frames, "25") end
+
+    it("fires nothing again at a Song's start or end", function()
+        for back = 1, 4 do
+            local t = make()
+            t:play("01:00:09:20", 6)
+            t:play(step("01:00:10:00", -back), back + 5)
+            t:play(nil, 246)
+            t:play(step("01:00:20:01", -back), back + 5)
+            assert.equal(1, count(t.events, "fired"))
+            assert.equal(1, count(t.events, "ended"))
+            assert.equal(0, count(t.events, "jumped"))
+        end
+    end)
+
+    it("is followed if timecode stays behind", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        for _ = 1, 10 do t:play("01:00:05:07", 1) end
+        assert.equal("01:00:05:07", t.engine.playhead)
+    end)
+
+    it("is followed frame by frame once timecode is clearly playing backwards", function()
+        local t = make()
+        t:play("01:00:15:20", 1)
+        t.events = {}
+        for frame = 19, 0, -1 do t:play(("01:00:15:%02d"):format(frame), 1) end
+        assert.equal(16, count(t.events, "playheadMoved"))
+        assert.equal("01:00:15:00", t.engine.playhead)
+    end)
+end)
+
 describe("timecode", function()
     it("counts frames as the Mac app does, drop-frame included", function()
         assert.equal(90000, timecode.index("01:00:00:00", "25"))

@@ -107,14 +107,16 @@ if let artNetRole = role(of: .artNet) {
     let thread = Thread {
         var packet = [UInt8](repeating: 0, count: 1_500)
         while true {
-            let count = packet.withUnsafeMutableBufferPointer { cwio_udp_receive(socket, $0.baseAddress, Int32($0.count)) }
+            var from: UInt32 = 0
+            let count = packet.withUnsafeMutableBufferPointer { cwio_udp_receive(socket, $0.baseAddress, Int32($0.count), &from) }
             let time = cwio_now()
             guard count > 0 else {
                 Thread.sleep(forTimeInterval: 0.01)
                 continue
             }
             let bytes = Array(packet.prefix(Int(count)))
-            run { $0.receiveArtNet(bytes, arrivedAt: time, role: artNetRole) }
+            let sender = from
+            run { $0.receiveArtNet(bytes, from: sender, arrivedAt: time, role: artNetRole) }
         }
     }
     thread.start()

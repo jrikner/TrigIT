@@ -245,8 +245,8 @@ static CFFGLPluginInfo PluginInfo(
 	"TrigIT",                   // Plugin name
 	2,                          // API major version number
 	1,                          // API minor version number
-	0,                          // Plugin major version number
-	1,                          // Plugin minor version number
+	TRIGIT_VERSION_MAJOR,       // Plugin major version number
+	TRIGIT_VERSION_MINOR,       // Plugin minor version number
 	FF_EFFECT,                  // Plugin type
 	"Fires a TrigIT Set's OSC cues from Art-Net Timecode",// Plugin description
 	"TrigIT, GPL-3.0-or-later. https://github.com/jrikner/TrigIT"// About

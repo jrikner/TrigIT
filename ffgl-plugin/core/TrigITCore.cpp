@@ -319,10 +319,12 @@ struct Core::Impl
 			{
 				if( waitForPacket() )
 				{
-					int size  = static_cast< int >( recv( input, buffer, sizeof buffer, 0 ) );
+					sockaddr_in from{};
+					socklen_t fromSize = sizeof from;
+					int size  = static_cast< int >( recvfrom( input, buffer, sizeof buffer, 0, reinterpret_cast< sockaddr* >( &from ), &fromSize ) );
 					double at = now();
 					if( size > 0 )
-						call( "packet", 0, [ & ] { lua_pushlstring( lua, buffer, size ); lua_pushnumber( lua, at ); return 2; } );
+						call( "packet", 0, [ & ] { lua_pushlstring( lua, buffer, size ); lua_pushnumber( lua, at ); lua_pushinteger( lua, ntohl( from.sin_addr.s_addr ) ); return 3; } );
 				}
 			}
 			else

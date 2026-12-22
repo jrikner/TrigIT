@@ -29,9 +29,10 @@ final class ArtNetTimecodeInput {
         }
     }
 
-    /// Called on the main queue with each received datagram and the monotonic
-    /// time it arrived (same clock as `ProcessInfo.systemUptime`).
-    var onPacket: (([UInt8], Double) -> Void)?
+    /// Called on the main queue with each received datagram, the monotonic
+    /// time it arrived (same clock as `ProcessInfo.systemUptime`) and the
+    /// sender's IPv4 address, first octet in the highest byte.
+    var onPacket: (([UInt8], Double, UInt32) -> Void)?
 
     private let queue = DispatchQueue(label: "TrigIT.ArtNetTimecodeInput")
     private var source: DispatchSourceRead?
@@ -89,15 +90,24 @@ final class ArtNetTimecodeInput {
     /// own arrival time so a burst of frames still shows real gaps.
     private func drain(_ fd: Int32) {
         var buffer = [UInt8](repeating: 0, count: 1_500)
-        var packets: [([UInt8], Double)] = []
+        var packets: [([UInt8], Double, UInt32)] = []
         while true {
-            let count = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+            var sender = sockaddr_in()
+            var senderSize = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                withUnsafeMutablePointer(to: &sender) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        recvfrom(fd, bytes.baseAddress, bytes.count, 0, $0, &senderSize)
+                    }
+                }
+            }
             guard count > 0 else { break }
-            packets.append((Array(buffer.prefix(count)), ProcessInfo.processInfo.systemUptime))
+            packets.append((Array(buffer.prefix(count)), ProcessInfo.processInfo.systemUptime,
+                            UInt32(bigEndian: sender.sin_addr.s_addr)))
         }
         guard !packets.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            for (packet, time) in packets { self?.onPacket?(packet, time) }
+            for (packet, time, sender) in packets { self?.onPacket?(packet, time, sender) }
         }
     }
 }

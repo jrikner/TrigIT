@@ -13,6 +13,13 @@ OLD_LABEL=com.trigit.TrigIT.keepalive  # before #32; removed on install and unin
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
 
+# Reloading the agent ends the TrigIT it started, perhaps mid-show, and starting
+# it beside an open TrigIT leaves that one unwatched.
+if pgrep -x -u "$(id -u)" TrigIT >/dev/null; then
+    echo "TrigIT is running. Quit it first (⌘Q), then run this again." >&2
+    exit 1
+fi
+
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 launchctl bootout "$DOMAIN/$OLD_LABEL" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$OLD_LABEL.plist"

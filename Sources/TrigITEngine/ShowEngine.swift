@@ -17,12 +17,17 @@ public struct TimecodeReading: Hashable, Sendable {
     public var source: TimecodeSourceKind
     /// Monotonic time of arrival, in seconds. Only differences matter.
     public var timestamp: Double
+    /// Where the transport was put, not timecode playing: an MTC full-frame
+    /// message. It moves the Playhead and nothing else.
+    public var isLocate: Bool
 
-    public init(timecode: Timecode, frameRate: FrameRate, source: TimecodeSourceKind, timestamp: Double) {
+    public init(timecode: Timecode, frameRate: FrameRate, source: TimecodeSourceKind, timestamp: Double,
+                isLocate: Bool = false) {
         self.timecode = timecode
         self.frameRate = frameRate
         self.source = source
         self.timestamp = timestamp
+        self.isLocate = isLocate
     }
 }
 
@@ -128,6 +133,12 @@ public struct ShowEngine: Sendable {
     /// How far, in frames, the Playhead may land from where natural playback
     /// would have put it before the move counts as a Jump.
     public static let jumpToleranceFrames = 5.0
+    /// A step back of up to this many frames is ignored while it lasts no
+    /// longer than `backstepTime`: a late network packet, or a console
+    /// correcting its clock, must not leave a Song and Enter it again. One
+    /// frame less than the Jump tolerance, so an ignored step is never a Jump.
+    public static let backstepFrames = 4
+    public static let backstepTime = 0.25
     /// A gap in timecode longer than this (but shorter than the Stop time) is
     /// reported as a Dropout. Shorter gaps are ordinary jitter.
     public static let dropoutThreshold = 0.2
@@ -162,6 +173,10 @@ public struct ShowEngine: Sendable {
 
     /// The last reading followed, from the live source.
     private var lastReading: TimecodeReading?
+    /// When the readings now being ignored as a small step back began.
+    private var backstepSince: Double?
+    /// Timecode is playing backwards, so stepping back is its normal course.
+    private var isReversing = false
     /// The last reading from each source, followed or not.
     private var lastReadings: [SourceRole: TimecodeReading] = [:]
     private var healthySources: Swift.Set<SourceRole> = []
@@ -214,7 +229,15 @@ public struct ShowEngine: Sendable {
     /// Playhead; if the live source is lost while this one is healthy, this one
     /// becomes live, carrying on from where the lost one was: no Stop, no
     /// Dropout and no re-firing.
+    ///
+    /// A locate only shows where the transport is. The readings that follow when
+    /// it plays are judged from the last one played, so they Jump and Enter as usual.
     public mutating func handle(_ reading: TimecodeReading, from role: SourceRole = .primary) -> [EngineEvent] {
+        if reading.isLocate {
+            guard role == liveSource, reading.timecode != playhead else { return [] }
+            playhead = reading.timecode
+            return [.playheadMoved(reading.timecode)]
+        }
         var events: [EngineEvent] = []
         let previous = lastReadings[role]
         lastReadings[role] = reading
@@ -244,6 +267,13 @@ public struct ShowEngine: Sendable {
             events.append(.frameRateChanged(reading.frameRate))
         }
 
+        if isBackstep(reading) {
+            if backstepSince == nil { backstepSince = reading.timestamp }
+            lastReading = reading
+            return events
+        }
+        backstepSince = nil
+
         var jumped = false
         let restarted = stoppedAt != nil
         // Resuming after a Stop somewhere other than where it stopped is a
@@ -262,6 +292,9 @@ public struct ShowEngine: Sendable {
                 jumped = true
                 events.append(.jumped(from: previous.timecode, to: reading.timecode))
             }
+            if reading.timecode != previous.timecode { isReversing = !jumped && reading.timecode < previous.timecode }
+        } else {
+            isReversing = false
         }
         isStopped = false
 
@@ -296,6 +329,17 @@ public struct ShowEngine: Sendable {
             events.append(.currentSongChanged(nil))
         }
         return events
+    }
+
+    /// Whether `reading` is a small step back from the Playhead to be ignored:
+    /// until timecode catches up, or goes on being behind for `backstepTime`.
+    private func isBackstep(_ reading: TimecodeReading) -> Bool {
+        guard let previous = lastReading, let playhead, !isReversing, reading.frameRate == previous.frameRate,
+              reading.timestamp - previous.timestamp <= Self.dropoutThreshold,
+              reading.timestamp - (backstepSince ?? reading.timestamp) <= Self.backstepTime
+        else { return false }
+        let behind = playhead.frameIndex(at: reading.frameRate) - reading.timecode.frameIndex(at: reading.frameRate)
+        return (1...Self.backstepFrames).contains(behind)
     }
 
     private mutating func enter(_ songID: SongID, cause: FiringCause) -> [EngineEvent] {

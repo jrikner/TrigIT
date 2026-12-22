@@ -6,6 +6,7 @@ import TrigITStorage
 
 struct ContentView: View {
     @EnvironmentObject private var model: ShowModel
+    @Environment(\.openWindow) private var openWindow
     @State private var closedDocumentProblem: String?
     @State private var closedAlert: String?
 
@@ -23,6 +24,10 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .controlSize(.large)
         .textFieldStyle(.roundedBorder)
+        .onAppear {
+            ShowModel.reopenWindow = { openWindow(id: ShowModel.windowID) }
+            model.openFileFromFinder()
+        }
         .sheet(isPresented: $model.showingVersions) { PreviousVersionsView() }
         .sheet(isPresented: $model.showingNewSetSetup) { NewSetSetupView() }
         .sheet(isPresented: $model.showingMA3Export) { MA3ExportView() }

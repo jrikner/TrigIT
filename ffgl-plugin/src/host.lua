@@ -245,10 +245,34 @@ function host.setArmed(armed)
     if state.engine then apply(state.engine:setArmed(armed)) end
 end
 
--- One UDP payload from the Art-Net port, received at `now` (seconds, monotonic).
-function host.packet(bytes, now)
+-- One sender of Art-Net Timecode is followed at a time, until it has been silent
+-- this long: two would take turns moving the Playhead, and Songs would fire
+-- again and again. As ArtNetSenderLock.swift; change both together.
+local SENDER_SILENCE = 1
+
+local function isFollowed(sender, now)
+    local lock = state.sender
+    if lock and lock.name ~= sender and now - lock.heard <= SENDER_SILENCE then
+        if not lock.ignored[sender] then
+            lock.ignored[sender] = true
+            say(("Ignoring Art-Net Timecode from %s: following %s until it stops"):format(sender, lock.name))
+        end
+        return false
+    end
+    if not lock or lock.name ~= sender then state.sender = { name = sender, ignored = {} } end
+    state.sender.heard = now
+    return true
+end
+
+-- One UDP payload from the Art-Net port, received at `now` (seconds, monotonic)
+-- from the IPv4 address `from`, first octet in the highest byte.
+function host.packet(bytes, now, from)
     local position, rate = host.artTimecode(bytes)
-    if position and state.engine then
+    if not position then return end
+    local stream = bytes:byte(14)
+    local sender = ("%d.%d.%d.%d"):format(from >> 24 & 255, from >> 16 & 255, from >> 8 & 255, from & 255)
+        .. (stream == 0 and "" or " stream " .. stream)
+    if isFollowed(sender, now) and state.engine then
         apply(state.engine:handle({ timecode = position, frameRate = rate, timestamp = now }))
     end
 end

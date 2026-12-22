@@ -265,6 +265,12 @@ final class Timeline {
         events.compactMap { if case .frameRateChanged(let rate) = $0 { return rate } else { return nil } }
     }
 
+    /// The transport is put somewhere without playing, as an MTC full frame says.
+    func locate(to position: String) {
+        events += engine.handle(TimecodeReading(timecode: tc(position), frameRate: rate, source: .mtc,
+                                                timestamp: now, isLocate: true))
+    }
+
     /// Plays `frames` frames, starting at `start` (a Jump if it is not the
     /// natural next frame) or continuing from the last position.
     func play(from start: String? = nil, frames: Int) {
