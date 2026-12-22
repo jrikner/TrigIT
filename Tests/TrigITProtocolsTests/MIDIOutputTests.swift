@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Foundation
 import XCTest
 import TrigITProtocols
 
@@ -15,6 +16,14 @@ final class MIDINoteTests: XCTestCase {
         let note = MIDINote(channel: 20, note: 200, velocity: 0)
         XCTAssertEqual(note.noteOn, [0x9F, 127, 1], "velocity 0 would be a Note Off")
         XCTAssertEqual(MIDINote(channel: 0, note: 60, velocity: 200).velocity, 127)
+    }
+
+    func testDecodedValuesAreClampedToo() throws {
+        let note = try JSONDecoder().decode(MIDINote.self, from: Data(#"{"channel": 16, "note": 200, "velocity": 0}"#.utf8))
+        XCTAssertEqual(note, MIDINote(channel: 15, note: 127, velocity: 1))
+        let msc = #"{"deviceID": 200, "commandFormat": 0, "command": "go", "cue": "5", "list": ""}"#
+        XCTAssertEqual(try JSONDecoder().decode(MSCCommand.self, from: Data(msc.utf8)),
+                       MSCCommand(deviceID: 0x7F, commandFormat: 1, command: .go, cue: "5"))
     }
 
     func testRoundTripsThroughTheParser() {

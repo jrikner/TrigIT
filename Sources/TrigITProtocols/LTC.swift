@@ -71,7 +71,9 @@ public struct LTCDecoder: Sendable {
     /// Decodes a block of samples (-1...1) and returns the frames it completed.
     public mutating func decode(_ samples: [Float]) -> [LTCFrame] {
         var frames: [LTCFrame] = []
-        for raw in samples {
+        for input in samples {
+            // One NaN or infinity from a driver would poison the filter for good.
+            let raw = input.isFinite ? input : 0
             // Remove any DC offset so the level detector centres on zero.
             let sample = raw - dcInput + 0.999 * dcOutput
             dcInput = raw

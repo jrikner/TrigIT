@@ -95,6 +95,29 @@ final class NoteTriggerTests: XCTestCase {
         XCTAssertEqual(timeline.sends, [])
     }
 
+    func testSwitchingTheSpanOffMidSongKeepsItsStopNoteWorking() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:00:00", frames: 5)
+        XCTAssertEqual(timeline.engine.currentSongID, songA.id)
+        songA.hasSpan = false
+        timeline.engine.updateSet(ShowSet(songs: [songA, songB, songP, songQ], destinations: [resolume]))
+        timeline.play(frames: 5)
+        XCTAssertEqual(timeline.engine.currentSongID, songA.id, "its notes still hold it current")
+        timeline.clearEvents()
+        timeline.midi(noteOn(stopNoteA))
+        XCTAssertEqual(timeline.ended, [.ended(songA.id, .note)])
+        XCTAssertNil(timeline.engine.currentSongID)
+    }
+
+    func testASongLeftWithOnlyAStopNoteIsNoLongerCurrent() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:00:00", frames: 5)
+        songA.hasSpan = false
+        songA.startNote = nil
+        let events = timeline.engine.updateSet(ShowSet(songs: [songA, songB, songP, songQ], destinations: [resolume]))
+        XCTAssertEqual(events, [.currentSongChanged(nil)])
+    }
+
     func testAStopNoteForASongThatIsNotCurrentSendsNothing() {
         let timeline = makeTimeline()
         timeline.midi(noteOn(stopNoteA))

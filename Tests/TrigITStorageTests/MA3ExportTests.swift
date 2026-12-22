@@ -57,6 +57,22 @@ final class MA3ExportTests: XCTestCase {
         ])
     }
 
+    func testStopGoesBeforeTheNextStartAtOneMomentWhateverTheSetOrder() {
+        let osc = Destination(name: "R", host: "127.0.0.1", port: 7000)
+        func action(_ address: String) -> Action { Action(destinationID: osc.id, message: .osc(OSCMessage(address: address, arguments: []))) }
+        for (rate, lastFrame) in [(FrameRate.fps25, 24), (.fps2997DropFrame, 29)] {
+            let set = ShowSet(songs: [
+                Song(name: "Late", start: Timecode("01:01:00:00")!, end: Timecode("01:02:00:00")!, startActions: [action("/late")]),
+                Song(name: "Early", start: Timecode("01:00:00:00")!, end: Timecode(hours: 1, minutes: 0, seconds: 59, frames: lastFrame)!,
+                     stopActions: [action("/early")]),
+            ], destinations: [osc])
+            let result = MA3Export.cues(for: set, frameRate: rate, oscLines: ["R": 1])
+            XCTAssertEqual(result.cues.map(\.command), [#"SendOSC 1 "/early,"; SendOSC 1 "/late,""#], rate.rawValue)
+            XCTAssertEqual(result.warnings, rate.isDropFrame
+                ? [#"Song "Late": 01:01:00:00 doesn't exist in drop-frame timecode; starts at 01:01:00:02"#] : [])
+        }
+    }
+
     func testStopActionsFireAfterADropFrameMinute() {
         let osc = Destination(name: "R", host: "127.0.0.1", port: 7000)
         let set = ShowSet(songs: [

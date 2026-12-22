@@ -15,6 +15,13 @@ public struct MIDINote: Hashable, Sendable, Codable {
         self.velocity = min(max(velocity, 1), 127)
     }
 
+    /// Through the same limits as `init`, so a hand-edited Set can't send invalid MIDI.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(channel: try c.decode(UInt8.self, forKey: .channel), note: try c.decode(UInt8.self, forKey: .note),
+                  velocity: try c.decode(UInt8.self, forKey: .velocity))
+    }
+
     public var noteOn: [UInt8] { [0x90 | channel, note, velocity] }
     public var noteOff: [UInt8] { [0x80 | channel, note, 0] }
 
@@ -65,6 +72,14 @@ public struct MSCCommand: Hashable, Sendable, Codable {
         self.command = command
         self.cue = cue
         self.list = list
+    }
+
+    /// Through the same limits as `init`, so a hand-edited Set can't send invalid MIDI.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(deviceID: try c.decode(UInt8.self, forKey: .deviceID), commandFormat: try c.decode(UInt8.self, forKey: .commandFormat),
+                  command: try c.decode(Command.self, forKey: .command),
+                  cue: try c.decode(String.self, forKey: .cue), list: try c.decode(String.self, forKey: .list))
     }
 
     /// Cue and list must be numbers with at most one decimal point, and a list

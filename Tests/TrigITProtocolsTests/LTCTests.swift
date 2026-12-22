@@ -145,6 +145,16 @@ final class LTCTests: XCTestCase {
         XCTAssertEqual(frames.last?.fields, [1, 0, 2, 10])
     }
 
+    /// One bad sample from an audio driver used to stop decoding for good.
+    func testRecoversAfterASampleThatIsNotANumber() {
+        for bad in [Float.nan, .infinity] {
+            var decoder = LTCDecoder(sampleRate: 48_000)
+            let signal = LTCSignal(rate: .fps25)
+            _ = decoder.decode(signal.samples(from: [1, 0, 0, 0], frames: 25) + [bad])
+            XCTAssertGreaterThan(decoder.decode(signal.samples(from: [1, 0, 1, 0], frames: 25)).count, 20)
+        }
+    }
+
     func testSilenceAndNoiseAloneDecodeNothing() {
         var decoder = LTCDecoder(sampleRate: 48_000)
         XCTAssertEqual(decoder.decode([Float](repeating: 0, count: 48_000)), [])

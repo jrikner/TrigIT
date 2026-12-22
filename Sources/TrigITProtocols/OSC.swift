@@ -23,9 +23,9 @@ public enum OSCArgument: Hashable, Sendable, CustomStringConvertible {
             let text = String(value)
             return text.contains(".") || text.contains("e") ? text : text + ".0"
         case .string(let value):
-            let needsQuotes = value.isEmpty || value.contains(where: \.isWhitespace) || value.contains("\"")
+            let needsQuotes = value.isEmpty || value.contains(where: \.isWhitespace) || value.contains("\"") || value.contains("\\")
                 || Int32(value) != nil || Float(value) != nil
-            return needsQuotes ? "\"" + value.replacingAll("\"", with: "\\\"") + "\"" : value
+            return needsQuotes ? "\"" + value.replacingAll("\\", with: "\\\\").replacingAll("\"", with: "\\\"") + "\"" : value
         }
     }
 }
@@ -174,7 +174,8 @@ extension OSCMessage {
     /// become the three types TrigIT sends: int64 → int (if it fits),
     /// double → float, symbol → string, true/false → int 1/0; nil and
     /// impulse are dropped. Returns nil for a malformed packet, an invalid
-    /// address, or a blob or other type TrigIT can't send back.
+    /// address, a number that is NaN or infinite (a Set file can't hold one),
+    /// or a blob or other type TrigIT can't send back.
     public init?(decoding bytes: [UInt8]) {
         var reader = OSCReader(bytes: bytes[...])
         guard let address = reader.string() else { return nil }
@@ -191,7 +192,9 @@ extension OSCMessage {
         for tag in tags.dropFirst() {
             switch tag {
             case "i": guard let v = reader.int32() else { return nil }; arguments.append(.int(v))
-            case "f": guard let v = reader.uint32() else { return nil }; arguments.append(.float(Float(bitPattern: v)))
+            case "f":
+                guard let v = reader.uint32().map(Float.init(bitPattern:)), v.isFinite else { return nil }
+                arguments.append(.float(v))
             case "s", "S": guard let v = reader.string() else { return nil }; arguments.append(.string(v))
             case "h":
                 guard let high = reader.uint32(), let low = reader.uint32(),
@@ -199,7 +202,9 @@ extension OSCMessage {
                 arguments.append(.int(v))
             case "d":
                 guard let high = reader.uint32(), let low = reader.uint32() else { return nil }
-                arguments.append(.float(Float(Double(bitPattern: UInt64(high) << 32 | UInt64(low)))))
+                let v = Float(Double(bitPattern: UInt64(high) << 32 | UInt64(low)))
+                guard v.isFinite else { return nil }
+                arguments.append(.float(v))
             case "T": arguments.append(.int(1))
             case "F": arguments.append(.int(0))
             case "N", "I": continue

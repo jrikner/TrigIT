@@ -126,7 +126,13 @@ public enum MA3Export {
                 for time in [song.start, song.end] where time.frames >= rate.nominalFramesPerSecond {
                     warn("\(time) has frame \(time.frames), past the last frame at \(rate.rawValue) fps")
                 }
-                for (phase, time, actions) in [("start", song.start, song.startActions),
+                // Drop-frame has no frames 0 and 1 at these minutes: the first real one.
+                var first = song.start
+                if rate.isDropFrame, first.seconds == 0, first.frames < 2, first.minutes % 10 != 0 {
+                    first = Timecode(hours: first.hours, minutes: first.minutes, seconds: 0, frames: 2)!
+                    warn("\(song.start) doesn't exist in drop-frame timecode; starts at \(first)")
+                }
+                for (phase, time, actions) in [("start", first, song.startActions),
                                                ("stop", nextFrame(song.end, rate), song.stopActions)] {
                     for action in actions {
                         switch command(for: action.message, to: set.destination(action.destinationID)) {
@@ -141,8 +147,12 @@ public enum MA3Export {
                 }
             }
         }
-        // Timecode order; Actions keep their list order within one time.
-        let sorted = events.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }
+        // Timecode order. At one time a Song's Stop Actions go before the next
+        // Song's Start Actions, as in the app; Actions keep their list order.
+        let sorted = events.enumerated().sorted {
+            ($0.element.time, $0.element.phase == "stop" ? 0 : 1, $0.offset)
+                < ($1.element.time, $1.element.phase == "stop" ? 0 : 1, $1.offset)
+        }
         return (sorted.map(\.element), warnings)
     }
 
