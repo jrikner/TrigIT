@@ -94,9 +94,25 @@ function Engine:setArmed(armed)
     return { { kind = "armedChanged", armed = armed } }
 end
 
--- Replaces the Set. Nothing fires here; the next reading applies it.
+-- Replaces the Set. Nothing fires here; the next reading applies it. Three
+-- things can't wait for a reading and are cleared now (as ShowEngine.updateSet):
+-- a deleted Song, a Song left with no span and no Start Note, and, while
+-- timecode is stopped, a timecode-only Song that no longer contains the Playhead.
 function Engine:updateSet(set)
     self.set = prepare(set)
+    local waits, at = self.isStopped or not self.lastReading, self.playhead
+    local function isStale(id, timecodeOnly)
+        local song = self:song(id)
+        if not song then return true end
+        if song.start and (not waits or not at or (song.start <= at and at <= song["end"])) then return false end
+        return not timecodeOnly or not song.startNote
+    end
+    if self.timecodeSong and isStale(self.timecodeSong, false) then self.timecodeSong = nil end
+    if self.currentSong and isStale(self.currentSong, true) then
+        self.currentSong = nil
+        return { { kind = "currentSongChanged", song = nil } }
+    end
+    return {}
 end
 
 -- The sends for one of a Song's Action lists, in list order. Automatic sends
@@ -129,12 +145,14 @@ function Engine:finish(songID, cause)
 end
 
 -- A Jump is any landing far from where natural playback from the previous
--- reading would be by now.
+-- reading would be by now. Compared in seconds, each reading at its own rate,
+-- so a change of frame rate alone isn't a Jump.
 function Engine:isJump(previous, reading)
-    local rate = reading.frameRate
     local elapsed = math.max(0, reading.timestamp - previous.timestamp)
-    local expected = timecode.index(previous.timecode, rate) + elapsed * timecode.RATES[rate].real
-    return math.abs(timecode.index(reading.timecode, rate) - expected) > engine.JUMP_TOLERANCE_FRAMES
+    local from, to = timecode.RATES[previous.frameRate].real, timecode.RATES[reading.frameRate].real
+    local expected = timecode.index(previous.timecode, previous.frameRate) / from + elapsed
+    return math.abs(timecode.index(reading.timecode, reading.frameRate) / to - expected)
+        > engine.JUMP_TOLERANCE_FRAMES / math.min(from, to)
 end
 
 function Engine:follow(reading)
@@ -302,11 +320,17 @@ function Engine:fire(songID)
         self:sends(songID, "startActions", "manualFire", true))
 end
 
--- Sends a Song's Stop Actions by hand, even while disarmed.
+-- Sends a Song's Stop Actions by hand, even while disarmed. It is then no
+-- longer current, so playing past its end doesn't send them again.
 function Engine:fireStop(songID)
     if not self:song(songID) then return {} end
-    return append({ { kind = "ended", song = songID, cause = "manual" } },
+    local events = append({ { kind = "ended", song = songID, cause = "manual" } },
         self:sends(songID, "stopActions", "manualStop", true))
+    if self.currentSong == songID then
+        self.currentSong = nil
+        events[#events + 1] = { kind = "currentSongChanged", song = nil }
+    end
+    return events
 end
 
 return engine

@@ -268,3 +268,25 @@ describe("frame rates", function()
             'frame rate "50" is not 24, 25, 29.97 DF or 30')
     end)
 end)
+
+describe("moments shared by two Songs", function()
+    local csv = "%sLate,01:01:00:00,01:02:00:00,R,osc,/late/start,,start\n"
+        .. "Early,01:00:00:00,%s,R,osc,/early/stop,,stop\n"
+
+    it("sends the earlier Song's Stop before the later Song's Start, whatever their order in the Set", function()
+        local built = plan.fromCSV(csv:format("", "01:00:59:24"), { frameRate = "25" })
+        assert.same({ "Early", "Late" }, { built.events[1].song, built.events[2].song })
+        assert.equal(built.events[1].time, built.events[2].time)
+    end)
+
+    it("moves a start on a dropped frame number to the first real one, and says so", function()
+        local built = plan.fromCSV(csv:format("", "01:00:59:29"), { frameRate = "29.97 DF" })
+        assert.same({ "Early", "Late" }, { built.events[1].song, built.events[2].song })
+        assert.equal("01:01:00:02", built.events[2].time)
+        assert.truthy(built.warnings[1]:find("doesn't exist in drop-frame", 1, true))
+    end)
+
+    it("leaves Excel's byte order mark out of the first Song's name", function()
+        assert.equal("Late", plan.fromCSV(csv:format("\u{FEFF}", "01:00:59:24"), { frameRate = "25" }).events[2].song)
+    end)
+end)

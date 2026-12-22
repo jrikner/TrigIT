@@ -150,7 +150,7 @@ local function chooseOptions(setName, eventCount, follow)
         if reply.result ~= 1 then return nil end
         local options = {
             timecode = tonumber(reply.inputs.Timecode), sequence = tonumber(reply.inputs.Sequence),
-            rate = RATES[reply.selectors["Frame rate"]], slot = reply.selectors["Timecode slot"],
+            rate = RATES[reply.selectors[" Frame rate"]], slot = reply.selectors["   Timecode slot"],
         }
         local problem
         local existingTC = options.timecode and DataPool().Timecodes[options.timecode]
@@ -429,7 +429,13 @@ end
 
 local state = { pending = nil, notice = "", lastTime = {} }
 
+-- Ends the running show's notes and DMX pulses before it goes away.
+local function release()
+    for _, command in ipairs(state.show and state.show:release() or {}) do Cmd(command) end
+end
+
 local function follow()
+    release()
     state.lastTime, state.lastMove = {}, nil
     state.source, state.bridgeRole, state.sent, state.frames = live.source(state.rate), nil, nil, nil
     state.show = state.set and live.new(state.set, state.rate, lineFor, false)
@@ -493,12 +499,12 @@ end
 -- Every edit is saved at once, and the running show takes it without firing
 -- anything (Engine:updateSet), Armed or not, as in the Mac app.
 local function changed()
+    state.text = setedit.encode(state.set) -- what Import Show writes
     local file = io.open(state.file.path, "wb")
-    if not file then
+    local written = file and file:write(state.text)
+    local closed = file and file:close() -- a full disk may only show here
+    if not (written and closed) then
         say("can't save", "Could not write " .. state.file.path .. ". The change is kept until TrigIT stops.")
-    else
-        file:write(setedit.encode(state.set))
-        file:close()
     end
     if state.show then state.show:updateSet(state.set) else follow() end
 end
@@ -1107,7 +1113,7 @@ local function command(request)
             return state.show:fireStop(current, Time())
         end
         for _, song in ipairs(state.set.songs) do
-            if song.name:lower() == request.song:lower() then return state.show:fire(song.id, Time()) end
+            if (song.name or ""):lower() == request.song:lower() then return state.show:fire(song.id, Time()) end
         end
         return ErrPrintf(('TrigIT: no Song named "%s" in %s'):format(request.song, state.file.name))
     end
@@ -1175,7 +1181,7 @@ local function main(_, text)
     Printf("TrigIT " .. require("version") .. " is running. Closing its panel leaves it running; run the plugin again to reopen it, Quit to stop it.")
     command(request) -- opens the panel when asked to, or with no argument
 
-    while state.token == token and not state.quit do
+    local function step()
         local now = Time()
         local action = state.pending
         state.pending = nil
@@ -1185,8 +1191,9 @@ local function main(_, text)
             if not ok then ErrPrintf("TrigIT: " .. tostring(problem)) end
         end
         local show = state.show
-        for role, number in pairs({ primary = state.slot, backup = state.backup }) do
-            local slot = Root().TimecodeSlots[number]
+        for _, role in ipairs({ "primary", "backup" }) do -- the Primary first, always
+            local number = role == "primary" and state.slot or state.backup
+            local slot = number and Root().TimecodeSlots[number]
             local time = slot and slot.Time
             local last = state.lastTime[role]
             -- The slot's first value may be left from long ago: follow it once it moves.
@@ -1218,10 +1225,19 @@ local function main(_, text)
             if state.ui and IsObjectValid(state.ui.base) then keepPlace(state.ui) end
         end
         if state.ui and IsObjectValid(state.ui.base) then render(state.ui, now) end
+    end
+
+    -- One bad frame mustn't end the show: say what went wrong, once, and go on.
+    local lastProblem
+    while state.token == token and not state.quit do
+        local ok, problem = pcall(step)
+        if not ok and problem ~= lastProblem then ErrPrintf("TrigIT: " .. tostring(problem)) end
+        lastProblem = not ok and problem or lastProblem
         coroutine.yield(0)
     end
 
     if state.token and state.token ~= token then return end -- a newer run in this same state took over
+    release()
     if state.show then state.show:setArmed(false) end
     state.token, state.show = nil, nil
     -- The panel stays: removing it from here right after its Quit dialog

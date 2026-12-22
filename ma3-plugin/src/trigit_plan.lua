@@ -105,8 +105,14 @@ local function build(songs, destinations, frameRate, warnings)
                     warn(song.where, ("%s has frame %d, past the last frame at %s fps"):format(time, frames, frameRate))
                 end
             end
+            -- Drop-frame has no frames 0 and 1 at these minutes: the first real one.
+            local first = song.start
+            if frameRate == "29.97 DF" and first:match(":00:0[01]$") and tonumber(first:sub(4, 5)) % 10 ~= 0 then
+                first = first:sub(1, -3) .. "02"
+                warn(song.where, ("%s doesn't exist in drop-frame timecode; starts at %s"):format(song.start, first))
+            end
             for _, phase in ipairs({ "start", "stop" }) do
-                local time = phase == "start" and song.start or nextFrame(song["end"], frameRate)
+                local time = phase == "start" and first or nextFrame(song["end"], frameRate)
                 for _, action in ipairs(song[phase .. "Actions"]) do
                     local destination, transport = action.destination, TRANSPORT[action.type]
                     local command, release = commandFor(action, destination)
@@ -125,8 +131,9 @@ local function build(songs, destinations, frameRate, warnings)
         end
     end
 
-    -- Timecode order; Actions keep their list order within one time.
-    for i, event in ipairs(events) do event.order = i end
+    -- Timecode order. At one time a Song's Stop Actions go before the next
+    -- Song's Start Actions, as in the app; Actions keep their list order.
+    for i, event in ipairs(events) do event.order = i + (event.phase == "start" and #events or 0) end
     table.sort(events, function(a, b) return a.time < b.time or a.time == b.time and a.order < b.order end)
     for _, event in ipairs(events) do event.order = nil end
 
@@ -357,6 +364,7 @@ end
 -- app's importer would refuse are reported in its warnings, with line numbers.
 function plan.fromCSV(text, options)
     local frameRate = checkRate(options)
+    text = text:gsub("^\u{FEFF}", "") -- Excel's "CSV UTF-8" starts with a byte order mark
     local lines = {}
     for line in (text:gsub("\r\n", "\n"):gsub("\r", "\n") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
     local separator = detectSeparator(lines)
