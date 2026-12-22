@@ -750,7 +750,8 @@ final class ShowModel: ObservableObject {
         guard let role = role(of: .mtc) else { return }
         for message in midiParser.parse(bytes) {
             guard let mtc = mtcDecoder.receive(message), let timecode = Timecode(mtc.fields) else { continue }
-            feed(TimecodeReading(timecode: timecode, frameRate: mtc.frameRate, source: .mtc, timestamp: time), from: role)
+            feed(TimecodeReading(timecode: timecode, frameRate: mtc.frameRate, source: .mtc, timestamp: time,
+                                 isLocate: mtc.kind == .fullFrame), from: role)
         }
     }
 

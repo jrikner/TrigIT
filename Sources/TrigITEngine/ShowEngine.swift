@@ -17,12 +17,17 @@ public struct TimecodeReading: Hashable, Sendable {
     public var source: TimecodeSourceKind
     /// Monotonic time of arrival, in seconds. Only differences matter.
     public var timestamp: Double
+    /// Where the transport was put, not timecode playing: an MTC full-frame
+    /// message. It moves the Playhead and nothing else.
+    public var isLocate: Bool
 
-    public init(timecode: Timecode, frameRate: FrameRate, source: TimecodeSourceKind, timestamp: Double) {
+    public init(timecode: Timecode, frameRate: FrameRate, source: TimecodeSourceKind, timestamp: Double,
+                isLocate: Bool = false) {
         self.timecode = timecode
         self.frameRate = frameRate
         self.source = source
         self.timestamp = timestamp
+        self.isLocate = isLocate
     }
 }
 
@@ -224,7 +229,15 @@ public struct ShowEngine: Sendable {
     /// Playhead; if the live source is lost while this one is healthy, this one
     /// becomes live, carrying on from where the lost one was: no Stop, no
     /// Dropout and no re-firing.
+    ///
+    /// A locate only shows where the transport is. The readings that follow when
+    /// it plays are judged from the last one played, so they Jump and Enter as usual.
     public mutating func handle(_ reading: TimecodeReading, from role: SourceRole = .primary) -> [EngineEvent] {
+        if reading.isLocate {
+            guard role == liveSource, reading.timecode != playhead else { return [] }
+            playhead = reading.timecode
+            return [.playheadMoved(reading.timecode)]
+        }
         var events: [EngineEvent] = []
         let previous = lastReadings[role]
         lastReadings[role] = reading

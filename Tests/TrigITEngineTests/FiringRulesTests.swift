@@ -134,6 +134,52 @@ final class FiringRulesTests: XCTestCase {
         XCTAssertEqual(timeline.sends.map(\.action), [startA])
     }
 
+    // MARK: Locating without playing (MTC full frames)
+
+    func testLocatingIntoASongShowsThePositionAndPlayingFiresItOnce() {
+        let timeline = makeTimeline()
+        timeline.locate(to: "01:00:10:00")
+        XCTAssertEqual(timeline.events, [.playheadMoved(tc("01:00:10:00"))])
+        timeline.silence(3)
+        XCTAssertEqual(timeline.fired, [])
+        timeline.play(from: "01:00:10:02", frames: 5)
+        XCTAssertEqual(timeline.fired, [songB.id])
+    }
+
+    func testLocatingAroundAStoppedShowFiresAndEndsNothingUntilItPlays() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:12:00", frames: 5)
+        timeline.silence(3)
+        timeline.clearEvents()
+        timeline.locate(to: "01:00:02:00")
+        timeline.locate(to: "01:00:12:00")
+        timeline.locate(to: "01:00:25:00")
+        XCTAssertEqual(timeline.events.count, 3, "three moves of the Playhead and nothing else")
+        XCTAssertEqual(timeline.engine.currentSongID, songB.id)
+        timeline.play(from: "01:00:12:02", frames: 5)
+        XCTAssertEqual(timeline.fired, [songB.id], "resuming after a Stop fires it again")
+        XCTAssertEqual(timeline.ended, [])
+    }
+
+    func testLocatingWhilePlayingIsAJumpOnceTimecodeCarriesOnThere() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:12:00", frames: 5)
+        timeline.clearEvents()
+        timeline.locate(to: "01:00:02:00")
+        XCTAssertEqual(timeline.fired, [])
+        timeline.play(from: "01:00:02:02", frames: 5)
+        XCTAssertEqual(timeline.fired, [songA.id])
+        XCTAssertEqual(timeline.jumpCount, 1)
+        XCTAssertEqual(timeline.ended, [])
+    }
+
+    func testABackupSourcesLocateDoesNotMoveThePlayhead() {
+        let timeline = makeTimeline()
+        timeline.play(from: "01:00:02:00", frames: 5)
+        let locate = TimecodeReading(timecode: tc("01:00:12:00"), frameRate: .fps25, source: .mtc, timestamp: 1_000.2, isLocate: true)
+        XCTAssertEqual(timeline.engine.handle(locate, from: .backup), [])
+    }
+
     /// A late network packet, or grandMA3 correcting its clock by 2-4 frames.
     func testASmallStepBackAtASongsStartOrEndFiresNothingAgain() {
         for back in 1...4 {
