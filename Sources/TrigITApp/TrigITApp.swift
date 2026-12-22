@@ -14,7 +14,9 @@ struct TrigITApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("TrigIT") {
+        // One window: there is one open Set. A WindowGroup would add a window for
+        // every file opened from the Finder.
+        Window("TrigIT", id: ShowModel.windowID) {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 960, minHeight: 620)
@@ -119,6 +121,7 @@ struct SetCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Held for as long as TrigIT runs: see applicationDidFinishLaunching.
     private var timingActivity: NSObjectProtocol?
+    private var quitConfirmed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Without this, App Nap slows the 100 Hz clock whenever TrigIT isn't the
@@ -135,8 +138,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// A Set double-clicked in the Finder. At launch this comes before there is
+    /// a ShowModel; ContentView opens the file once there is.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        ShowModel.fileToOpen = urls.first
+        ShowModel.current?.openFileFromFinder()
+    }
+
+    /// Closing the window quits. While Armed it comes back, with the question.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        guard ShowModel.current?.isArmed == true else { return true }
+        ShowModel.reopenWindow?()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+        return false
+    }
+
+    /// Quitting while Armed ends the show's cues, so TrigIT asks first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard ShowModel.current?.isArmed == true, !quitConfirmed else { return .terminateNow }
+        ArmedWarning.ask("Quit TrigIT while Armed?",
+                         detail: "No Song will fire until you open TrigIT and arm it again.",
+                         confirm: "Quit") { [weak self] in
+            self?.quitConfirmed = true
+            NSApp.terminate(nil)
+        }
+        return .terminateCancel
     }
 
     /// Writes any unsaved change before TrigIT quits.

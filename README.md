@@ -73,7 +73,7 @@ Each release also has `TrigIT-MA3-plugin.zip`: the plugin that runs a Set on a g
 
 ### Resolume plugin (preview)
 
-TrigIT also runs inside Resolume as an FFGL effect, with no second app: it follows Art-Net Timecode and fires cues typed into the effect, or a Set's OSC Actions. It is untested in Resolume so far, and sends OSC only. See [the plugin's guide](ffgl-plugin/README.md).
+TrigIT also runs inside Resolume as an FFGL effect, with no second app: it follows Art-Net Timecode and fires cues typed into the effect, or a Set's OSC Actions. It sends OSC only, and is untested in Resolume so far: try it on a rehearsal machine first. Each release has it as `TrigIT-Resolume-plugin-macOS.zip` and `TrigIT-Resolume-plugin-Windows.zip`. See [the plugin's guide](ffgl-plugin/README.md).
 
 ### Windows (preview)
 
@@ -114,7 +114,7 @@ Other ways to start, all on the Welcome screen: **Open Example** creates a small
 
 ### Set files
 
-A Set is one readable JSON file (`.trigit`). It saves itself a moment after every change and on quit; there is no Save command. File menu: New Set, Open Set, Open Recent, Save As, Show in Finder. Edit → Undo/Redo covers every change to the Set.
+A Set is one readable JSON file (`.trigit`). It saves itself a moment after every change and on quit; there is no Save command. File menu: New Set, Open Set, Open Recent, Save As, Show in Finder. Double-clicking a Set in the Finder opens it too; while Armed, TrigIT asks first, and Show Lock blocks it. Edit → Undo/Redo covers every change to the Set.
 
 File → **Previous Versions…** lists the versions TrigIT kept: one when the Set is opened and one every two minutes while you edit, up to 100, stored in `~/Library/Application Support/TrigIT/Versions`. Restore any of them; the current Set is kept as a version first.
 
@@ -321,6 +321,8 @@ Every switch is written to the Fire Log.
 <!-- SCREENSHOT: Show mode with the failover banner "Primary LTC lost. Following Backup…", light + dark, @2x -->
 
 ### If TrigIT quits or crashes mid-show
+
+While Armed, TrigIT asks before it quits (⌘Q, closing the window, or logging out of the Mac). Songs go on firing while the question is open.
 
 If TrigIT crashes or is force-quit, the next launch reopens the last Set straight away, Armed, following the same Timecode Sources. The first timecode it hears inside a Song counts as Entering, so that Song's Start Actions go out once more, on purpose, to bring the devices back in sync. After a normal quit, the next launch shows the Welcome screen.
 
