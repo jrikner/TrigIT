@@ -112,9 +112,12 @@ jobs:
         run: |
           prerelease=()
           [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          # Written notes, if there are any, go above the generated ones.
+          notes=(--generate-notes)
+          [[ -f "docs/release-notes/$TAG.md" ]] && notes+=(--notes-file "docs/release-notes/$TAG.md")
           gh release create "$TAG" build/TrigIT.zip build/TrigIT.zip.sha256 build/TrigIT-MA3-plugin.zip \
             build/TrigIT-Resolume-plugin-macOS.zip \
-            --verify-tag --generate-notes --title "TrigIT ${TAG#v}" "${prerelease[@]}"
+            --verify-tag "${notes[@]}" --title "TrigIT ${TAG#v}" "${prerelease[@]}"
 
   # The Resolume plugin for Windows, added to the release the job above made.
   resolume-windows:

@@ -55,7 +55,7 @@ flowchart LR
 
 TrigIT needs macOS 13 (Ventura) or later, on Apple silicon or Intel.
 
-1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT.zip` from the newest release. Beta versions are marked "Pre-release".
+1. Open the [Releases page](https://github.com/jrikner/TrigIT/releases) and download `TrigIT.zip` from the newest release. Beta versions are marked "Pre-release"; [the release notes](docs/release-notes) say what is new in each and what to test.
 2. Double-click the zip to unpack it, and drag `TrigIT.app` into your Applications folder.
 3. Open TrigIT. The app is signed and notarized by Apple, so macOS opens it without warnings.
 
@@ -273,6 +273,7 @@ These rules decide when Actions go out. The **Playhead** is the timecode positio
 - **Dropout:** a gap in timecode longer than 0.2 s but shorter than the Stop time. It is logged and never re-fires a Song.
 - **Jump:** timecode arriving more than 5 frames away from where normal playback would be: a skip forward or back, or starting mid-show. A Jump into a Song is Entering; a Jump out of one Ends nothing.
 - **Small steps back:** timecode stepping back by 4 frames or less is ignored for up to 0.25 s, so a late network packet or a console correcting its clock never fires a Song twice. If it stays behind, or keeps playing backwards, TrigIT follows it.
+- **MTC:** moving the playhead in your player while it is stopped only shows the new position. Songs fire once it plays.
 - **LTC:** after a Jump, the first frame counts once the next one confirms it, so a click on the line can't fire a Song. Jumps are followed one frame later; normal playback isn't delayed.
 - **Art-Net Timecode:** TrigIT follows the first sender it hears until that one has been silent for 1 s. It ignores any other sender or stream meanwhile, and says so in the Fire Log.
 

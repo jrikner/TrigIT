@@ -41,6 +41,8 @@ TRIGIT_VERSION=1.0 scripts/sign-and-notarize.sh
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
+If `docs/release-notes/<tag>.md` exists, it goes at the top of the release's notes, so write it before you tag. Use full `https://` links in it.
+
 A tag with a `-` (`v0.9.0-beta.1`) is marked as a pre-release. The app's version is the tag's numbers only (`0.9.0`), because macOS expects digits and dots there. The plugin shows the whole tag (`0.9.0-beta.1`) in its panel; its XML gets the numbers only.
 
 The workflow needs these repository secrets (Settings → Secrets and variables → Actions). It stops at the start and names each one that is missing. The quickest way to set them is the wizard: it walks you through exporting the certificate and making the app-specific password, checks the password with Apple, and uploads all five with `gh`:
