@@ -50,8 +50,13 @@ public struct LTCDecoder: Sendable {
     private var bits: [UInt8] = []
     private var bitStarts: [Double] = []
 
-    // Frame-rate evidence.
-    private var previousFrame: (fields: [Int], reverse: Bool)?
+    // A frame that doesn't follow on from the last is held here until the next
+    // one confirms it: a click on the line can flip a bit and still leave a
+    // valid word, and one false timecode could fire a Song.
+    private var unconfirmed: LTCFrame?
+    private var lastFrame: LTCFrame?
+
+    // Frame-rate evidence, from confirmed frames only.
     private var rateFromWrap: Int?
     private var highestFrameSeen = 0
 
@@ -166,7 +171,43 @@ public struct LTCDecoder: Sendable {
         // The whole word's length pins down the bit length exactly.
         bitLength = (end - wordStart) / 80
         if let frame = parse(word, reverse: reverse, start: wordStart, end: end) {
-            frames.append(frame)
+            confirm(frame, into: &frames)
+        }
+    }
+
+    /// Passes on a frame that follows the last one, and a held frame once this
+    /// one follows it. The very first frame has nothing to follow and passes.
+    private mutating func confirm(_ frame: LTCFrame, into frames: inout [LTCFrame]) {
+        if let lastFrame, !Self.follows(lastFrame, frame) {
+            guard let held = unconfirmed, Self.follows(held, frame) else {
+                unconfirmed = frame
+                return
+            }
+            accept(held, into: &frames)
+        }
+        unconfirmed = nil
+        accept(frame, into: &frames)
+    }
+
+    private mutating func accept(_ frame: LTCFrame, into frames: inout [LTCFrame]) {
+        var frame = frame
+        frame.frameRate = detectRate(frame)
+        lastFrame = frame
+        frames.append(frame)
+    }
+
+    /// Whether `next` is where playing on from `previous` leads: the same or
+    /// the next frame, or as many frames on as fit in the time between them.
+    /// The rate isn't certain yet, so any rate that makes it so will do.
+    private static func follows(_ previous: LTCFrame, _ next: LTCFrame) -> Bool {
+        guard previous.isReverse == next.isReverse, previous.isDropFrame == next.isDropFrame else { return false }
+        let length = max(next.endSample - next.startSample, 1)
+        let elapsed = Int((Double(next.startSample - previous.startSample) / Double(length)).rounded())
+        let from = TimecodeFields(previous), to = TimecodeFields(next)
+        let rates: [FrameRate] = next.isDropFrame ? [.fps2997DropFrame] : [.fps24, .fps25, .fps30]
+        return rates.contains { rate in
+            from.isValid(at: rate) && to.isValid(at: rate)
+                && [0, 1, elapsed].contains { from.advanced(by: next.isReverse ? -$0 : $0, rate: rate) == to }
         }
     }
 
@@ -183,11 +224,8 @@ public struct LTCDecoder: Sendable {
         guard frames < 30, seconds < 60, minutes < 60, hours < 24 else { return nil }
         let dropFrame = word[10] == 1
 
-        let fields = [hours, minutes, seconds, frames]
-        let rate = detectRate(fields: fields, reverse: reverse, dropFrame: dropFrame, samples: end - start)
-        previousFrame = (fields, reverse)
         return LTCFrame(hours: hours, minutes: minutes, seconds: seconds, frames: frames,
-                        isDropFrame: dropFrame, frameRate: rate, isReverse: reverse,
+                        isDropFrame: dropFrame, frameRate: .fps30 /* set by accept */, isReverse: reverse,
                         startSample: Int(start.rounded(.down)), endSample: Int(end.rounded(.down)))
     }
 
@@ -195,24 +233,24 @@ public struct LTCDecoder: Sendable {
     /// the last frame number before the seconds roll over (23, 24 or 29); until
     /// one has been seen, the frame's length decides, never below a frame
     /// number already seen.
-    private mutating func detectRate(fields: [Int], reverse: Bool, dropFrame: Bool, samples: Double) -> FrameRate {
-        let frameNumber = fields[3]
+    private mutating func detectRate(_ frame: LTCFrame) -> FrameRate {
+        let fields = frame.fields, frameNumber = frame.frames
         highestFrameSeen = max(highestFrameSeen, frameNumber)
         if let wrap = rateFromWrap, frameNumber >= wrap { rateFromWrap = nil }
 
-        if let previous = previousFrame, previous.reverse == reverse {
-            let (before, after) = reverse ? (fields, previous.fields) : (previous.fields, fields)
+        if let previous = lastFrame, previous.isReverse == frame.isReverse {
+            let (before, after) = frame.isReverse ? (fields, previous.fields) : (previous.fields, fields)
             if after[3] == 0, [23, 24, 29].contains(before[3]), (before[2] + 1) % 60 == after[2] {
                 rateFromWrap = before[3] + 1
             }
         }
-        if dropFrame { return .fps2997DropFrame }
+        if frame.isDropFrame { return .fps2997DropFrame }
 
         let fps: Int
         if let wrap = rateFromWrap {
             fps = wrap
         } else {
-            let measured = sampleRate / samples
+            let measured = sampleRate / Double(frame.endSample - frame.startSample)
             let candidates = [24, 25, 30].filter { $0 > highestFrameSeen }
             fps = candidates.min { abs(Double($0) - measured) < abs(Double($1) - measured) } ?? 30
         }
@@ -221,6 +259,12 @@ public struct LTCDecoder: Sendable {
         case 25: return .fps25
         default: return .fps30
         }
+    }
+}
+
+private extension TimecodeFields {
+    init(_ frame: LTCFrame) {
+        self.init(hours: frame.hours, minutes: frame.minutes, seconds: frame.seconds, frames: frame.frames)
     }
 }
 

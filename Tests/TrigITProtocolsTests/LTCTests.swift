@@ -155,6 +155,35 @@ final class LTCTests: XCTestCase {
         }
     }
 
+    /// A click can flip a bit and leave a valid word with the wrong timecode;
+    /// one such frame used to fire Songs.
+    func testAClickNeverYieldsAFalseTimecode() {
+        let signal = LTCSignal(rate: .fps25).samples(from: [1, 0, 10, 0], frames: 25)
+        let real = Set(sequence(from: [1, 0, 10, 0], rate: .fps25).prefix(25))
+        var random = SeededRandom(seed: 1)
+        for width in [2, 12] {
+            for _ in 0..<150 {
+                var samples = signal
+                let at = 5_000 + Int(random.next() * 38_000), level: Float = random.next() < 0.5 ? 0.5 : -0.5
+                for i in at..<at + width { samples[i] = level }
+                var decoder = LTCDecoder(sampleRate: 48_000)
+                let frames = decoder.decode(samples).map(\.fields)
+                XCTAssertTrue(frames.allSatisfy(real.contains), "click of \(width) at \(at)")
+                XCTAssertGreaterThan(frames.count, 19)
+            }
+        }
+    }
+
+    func testAJumpIsFollowedFromItsFirstFrame() {
+        let signal = LTCSignal(rate: .fps25)
+        var decoder = LTCDecoder(sampleRate: 48_000)
+        let frames = decoder.decode(signal.samples(from: [1, 0, 0, 0], frames: 25) + signal.samples(from: [2, 0, 0, 0], frames: 25))
+        let after = frames.filter { $0.hours == 2 }
+        // The first frame may be lost where the two recordings are spliced.
+        XCTAssertLessThanOrEqual(after.first?.frames ?? 99, 1)
+        XCTAssertGreaterThanOrEqual(after.count, 23)
+    }
+
     func testSilenceAndNoiseAloneDecodeNothing() {
         var decoder = LTCDecoder(sampleRate: 48_000)
         XCTAssertEqual(decoder.decode([Float](repeating: 0, count: 48_000)), [])
