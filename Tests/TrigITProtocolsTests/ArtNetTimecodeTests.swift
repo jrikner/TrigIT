@@ -78,4 +78,19 @@ final class ArtNetTimecodeTests: XCTestCase {
             XCTAssertEqual(ArtTimeCode(packet: timecode.packet), timecode)
         }
     }
+
+    func testFollowsOneSenderUntilItIsSilent() {
+        let first = ArtNetSenderLock.Sender(address: 0x0A00_0002, streamID: 0)
+        let other = ArtNetSenderLock.Sender(address: 0x0A00_0003, streamID: 0)
+        let stream = ArtNetSenderLock.Sender(address: 0x0A00_0002, streamID: 1)
+        var lock = ArtNetSenderLock()
+        XCTAssertEqual(lock.hear(first, at: 10), .follow)
+        XCTAssertEqual(lock.hear(other, at: 10.01), .ignore(following: first, isNew: true))
+        XCTAssertEqual(lock.hear(stream, at: 10.02), .ignore(following: first, isNew: true))
+        XCTAssertEqual(lock.hear(first, at: 10.5), .follow)
+        XCTAssertEqual(lock.hear(other, at: 11.4), .ignore(following: first, isNew: false))
+        XCTAssertEqual(lock.hear(other, at: 11.6), .follow, "the first has been silent for more than a second")
+        XCTAssertEqual(lock.hear(first, at: 11.7), .ignore(following: other, isNew: true))
+        XCTAssertEqual([first, stream].map(\.description), ["10.0.0.2", "10.0.0.2 stream 1"])
+    }
 }

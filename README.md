@@ -272,6 +272,9 @@ These rules decide when Actions go out. The **Playhead** is the timecode positio
 - **Stop:** timecode goes silent on every source for longer than the Stop time (2 s by default), as when Ableton's transport stops. A Stop is not Ending: nothing is sent, and the Song stays current. But it is re-armed: if timecode resumes inside the same Song, its Start Actions are sent again. If timecode resumes somewhere else, that counts as a Jump.
 - **Dropout:** a gap in timecode longer than 0.2 s but shorter than the Stop time. It is logged and never re-fires a Song.
 - **Jump:** timecode arriving more than 5 frames away from where normal playback would be: a skip forward or back, or starting mid-show. A Jump into a Song is Entering; a Jump out of one Ends nothing.
+- **Small steps back:** timecode stepping back by 4 frames or less is ignored for up to 0.25 s, so a late network packet or a console correcting its clock never fires a Song twice. If it stays behind, or keeps playing backwards, TrigIT follows it.
+- **LTC:** after a Jump, the first frame counts once the next one confirms it, so a click on the line can't fire a Song. Jumps are followed one frame later; normal playback isn't delayed.
+- **Art-Net Timecode:** TrigIT follows the first sender it hears until that one has been silent for 1 s. It ignores any other sender or stream meanwhile, and says so in the Fire Log.
 
 Timecode between Songs belongs to no Song: nothing is sent there.
 
@@ -321,7 +324,7 @@ Every switch is written to the Fire Log.
 
 If TrigIT crashes or is force-quit, the next launch reopens the last Set straight away, Armed, following the same Timecode Sources. The first timecode it hears inside a Song counts as Entering, so that Song's Start Actions go out once more, on purpose, to bring the devices back in sync. After a normal quit, the next launch shows the Welcome screen.
 
-To have macOS relaunch TrigIT within seconds of a crash, install the launch agent. It also starts TrigIT at login; quitting with ⌘Q leaves it quit. Download the install script from this repository and run it (it expects TrigIT in /Applications):
+To have macOS relaunch TrigIT within seconds of a crash, install the launch agent. It also starts TrigIT at login; quitting with ⌘Q leaves it quit. Quit TrigIT, then download the install script from this repository and run it (it expects TrigIT in /Applications):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/jrikner/TrigIT/main/scripts/install-launch-agent.sh

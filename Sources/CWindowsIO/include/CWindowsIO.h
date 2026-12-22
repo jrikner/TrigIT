@@ -25,7 +25,8 @@ void cwio_on_interrupt(void (*handler)(void));
 /// Returns -1 on failure.
 int64_t cwio_udp_listen(uint16_t port, char *error, int32_t error_size);
 /// Blocks for the next datagram; returns its length, or -1 on error.
-int32_t cwio_udp_receive(int64_t socket, uint8_t *buffer, int32_t size);
+/// `sender` gets the sender's IPv4 address, first octet in the highest byte.
+int32_t cwio_udp_receive(int64_t socket, uint8_t *buffer, int32_t size, uint32_t *sender);
 /// A UDP socket for sending. Returns -1 on failure.
 int64_t cwio_udp_sender(char *error, int32_t error_size);
 /// Resolves an IPv4 host name or address. Returns 0 on success.

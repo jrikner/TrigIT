@@ -54,6 +54,8 @@ public struct SpikeSession {
     private(set) var failedSends = 0
     private var skippedActions = 0
     private var ignoredPackets = 0
+    private var artNetSender = ArtNetSenderLock()
+    private var otherSenderPackets = 0
     private var dropouts: [Double] = []
     private var stops = 0
     private var sourceLosses = 0
@@ -69,11 +71,18 @@ public struct SpikeSession {
         self.startedAt = startedAt
     }
 
-    /// An Art-Net packet arrived. Anything other than ArtTimeCode is ignored.
-    public mutating func receiveArtNet(_ packet: [UInt8], arrivedAt: Double, role: SourceRole) -> Step {
+    /// An Art-Net packet arrived. Anything other than ArtTimeCode is ignored,
+    /// and so is a second sender while the first runs. `address` is the
+    /// sender's IPv4 address, first octet in the highest byte.
+    public mutating func receiveArtNet(_ packet: [UInt8], from address: UInt32 = 0, arrivedAt: Double, role: SourceRole) -> Step {
         guard let artTimeCode = ArtTimeCode(packet: packet), let timecode = Timecode(artTimeCode.fields) else {
             ignoredPackets += 1
             return Step()
+        }
+        let sender = ArtNetSenderLock.Sender(address: address, streamID: artTimeCode.streamID)
+        if case .ignore(let followed, let isNew) = artNetSender.hear(sender, at: arrivedAt) {
+            otherSenderPackets += 1
+            return Step(notes: isNew ? ["Ignoring Art-Net Timecode from \(sender): following \(followed) until it stops"] : [])
         }
         let reading = TimecodeReading(timecode: timecode, frameRate: artTimeCode.frameRate, source: .artNet, timestamp: arrivedAt)
         return receive(reading, arrivedAt: arrivedAt, role: role)
@@ -228,6 +237,7 @@ public struct SpikeSession {
             "  OSC sends: \(latencies.count) sent, \(failedSends) failed, \(skippedActions) skipped (MIDI/DMX/missing Destination)",
             "  Dropouts: \(dropouts.count)\(dropouts.max().map { String(format: " (longest %.2f s)", $0) } ?? ""), Stops: \(stops), source lost: \(sourceLosses)",
             "  Art-Net packets that were not timecode: \(ignoredPackets)",
+            "  Art-Net Timecode packets from a second sender: \(otherSenderPackets)",
             "",
         ]
         for kind in TimecodeSourceKind.allCases {

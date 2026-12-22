@@ -42,9 +42,10 @@ static sockaddr_in loopback( uint16_t port )
 	return address;
 }
 
-static void sendTimecode( Socket s, uint16_t port, int h, int m, int sec, int f, int type )
+static void sendTimecode( Socket s, uint16_t port, int h, int m, int sec, int f, int type, int stream = 0 )
 {
 	std::string packet( "Art-Net\0\0\x97\0\x0e\0\0", 14 );
+	packet[ 13 ] = char( stream );
 	packet += { char( f ), char( sec ), char( m ), char( h ), char( type ) };
 	sockaddr_in to = loopback( port );
 	sendto( s, packet.data(), int( packet.size() ), 0, reinterpret_cast< sockaddr* >( &to ), sizeof to );
@@ -163,12 +164,26 @@ int main()
 	check( log.find( "Big to Resolume not sent" ) != std::string::npos && log.find( "Big to Desk not sent" ) != std::string::npos,
 	       "the log has every Action, not only the last" );
 
+	//A second stream must not take turns with the first.
+	core.takeLog();
+	sendTimecode( sender, core.port(), 4, 0, 0, 0, 1 );
+	for( int f = 0; f < 5; ++f )
+	{
+		sendTimecode( sender, core.port(), 9, 0, 0, f, 1, 1 );
+		sendTimecode( sender, core.port(), 4, 0, 0, f, 1 );
+	}
+	check( receive( receiver, 200 ).empty(), "a second Art-Net stream doesn't fire the Song again" );
+	std::string warning;
+	for( const std::string& line : core.takeLog() )
+		warning += line + "\n";
+	check( warning == "Ignoring Art-Net Timecode from 127.0.0.1 stream 1: following 127.0.0.1 until it stops\n", "and the log says so once" );
+
 	//Other Art-Net traffic, arriving faster than a tick, must not hide a Stop.
 	std::string dmx( "Art-Net\0\0\x50\0\x0e\0\0\0\0\0\x02\0\0", 20 );
 	sockaddr_in to = loopback( core.port() );
 	bool stopped   = false;
-	sendTimecode( sender, core.port(), 4, 0, 0, 1, 1 );
-	check( eventually( [ & ] { return core.status().playhead == "04:00:00:01"; } ), "timecode runs again" );
+	sendTimecode( sender, core.port(), 4, 0, 0, 5, 1 );
+	check( eventually( [ & ] { return core.status().playhead == "04:00:00:05"; } ), "timecode runs again" );
 	for( int i = 0; i < 1000 && !stopped; ++i )
 	{
 		sendto( sender, dmx.data(), int( dmx.size() ), 0, reinterpret_cast< sockaddr* >( &to ), sizeof to );

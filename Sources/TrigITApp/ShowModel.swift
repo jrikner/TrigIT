@@ -171,6 +171,7 @@ final class ShowModel: ObservableObject {
     private let noteInput = MIDIInput()
     private var noteParser = MIDIParser()
     private let artNetInput = ArtNetTimecodeInput()
+    private var artNetSender = ArtNetSenderLock()
     private let destinationChecker = DestinationChecker()
     private var timer: Timer?
     private var lastFedTimecode: Timecode?
@@ -216,7 +217,7 @@ final class ShowModel: ObservableObject {
         dmxStreamer.onError = { [weak self] message in self?.record(message, isError: true) }
         ltcInput.onLevel = { [weak self] level in self?.ltcLevel = level }
         dmxStreamer.update(for: set)
-        artNetInput.onPacket = { [weak self] packet, time in self?.receiveArtNet(packet, at: time) }
+        artNetInput.onPacket = { [weak self] packet, time, sender in self?.receiveArtNet(packet, at: time, from: sender) }
         if let status = midiInput.startError { record("MIDI is unavailable (error \(status))", isError: true) }
         restoreSources()
         // Relaunched after a crash, maybe mid-show: follow the show straight away.
@@ -681,6 +682,7 @@ final class ShowModel: ObservableObject {
 
     private func startArtNet() {
         guard case .artNet(let interface) = choice(of: .artNet) else { return }
+        artNetSender = ArtNetSenderLock()
         do {
             try artNetInput.start(interface: interface)
         } catch {
@@ -688,9 +690,14 @@ final class ShowModel: ObservableObject {
         }
     }
 
-    private func receiveArtNet(_ packet: [UInt8], at time: Double) {
+    private func receiveArtNet(_ packet: [UInt8], at time: Double, from address: UInt32) {
         guard let role = role(of: .artNet), let artTimeCode = ArtTimeCode(packet: packet),
               let timecode = Timecode(artTimeCode.fields) else { return }
+        let sender = ArtNetSenderLock.Sender(address: address, streamID: artTimeCode.streamID)
+        if case .ignore(let followed, let isNew) = artNetSender.hear(sender, at: time) {
+            if isNew { record("Ignoring Art-Net Timecode from \(sender): following \(followed) until it stops", isError: true) }
+            return
+        }
         feed(TimecodeReading(timecode: timecode, frameRate: artTimeCode.frameRate, source: .artNet, timestamp: time), from: role)
     }
 

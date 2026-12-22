@@ -132,8 +132,12 @@ int64_t cwio_udp_listen(uint16_t port, char *error, int32_t error_size) {
     return (int64_t)s;
 }
 
-int32_t cwio_udp_receive(int64_t socket, uint8_t *buffer, int32_t size) {
-    int count = recv((SOCKET)socket, (char *)buffer, size, 0);
+int32_t cwio_udp_receive(int64_t socket, uint8_t *buffer, int32_t size, uint32_t *sender) {
+    struct sockaddr_in from;
+    int from_size = sizeof from;
+    memset(&from, 0, sizeof from);
+    int count = recvfrom((SOCKET)socket, (char *)buffer, size, 0, (struct sockaddr *)&from, &from_size);
+    *sender = ntohl(from.sin_addr.s_addr);
     return count == SOCKET_ERROR ? -1 : count;
 }
 

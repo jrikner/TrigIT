@@ -45,7 +45,7 @@ final class Learner: ObservableObject {
                 problems.append("OSC port \(artNetPort) is Art-Net's, choose another")
             } else {
                 let input = ArtNetTimecodeInput()
-                input.onPacket = { [weak self] packet, _ in self?.offer(nil, packet) }
+                input.onPacket = { [weak self] packet, _, _ in self?.offer(nil, packet) }
                 do {
                     try input.start(interface: osc.interface, port: osc.port)
                     oscInput = input
