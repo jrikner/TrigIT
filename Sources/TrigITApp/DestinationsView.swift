@@ -324,8 +324,7 @@ struct HostField: View {
             get: { text },
             set: { newText in
                 text = newText
-                guard isValid else { return }
-                // Re-check with the new text (isValid still sees old @State during set).
+                // Checked on the new text: `isValid` may still see the old @State here.
                 let ok = ipv4Only ? Destination.isValidIPv4Host(newText) : Destination.isValidHost(newText)
                 guard ok else { return }
                 var edited = destination

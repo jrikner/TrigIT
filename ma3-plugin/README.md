@@ -127,7 +127,7 @@ OSC needs an interface: if Menu > In & Out > OSC shows Interface "None", choose 
 
 ## Differences from the Mac app
 
-The panel runs the Mac app's Show Engine, with the same rules. It has no Start or Stop Notes yet, since MIDI input to a plugin is unchecked (#43). A CSV Set can be imported but not followed. The differences below are those of an imported Timecode Show.
+The panel runs a port of the Mac app's Show Engine, with the same rules. It has no Start or Stop Notes yet, since MIDI input to a plugin is unchecked (#43). A CSV Set can be imported but not followed. The differences below are those of an imported Timecode Show.
 
 - **Jumps:** starting timecode in the middle of a Song doesn't fire its Start Actions. The Mac app does, because a Jump landing inside a Song Enters it. MA3 only fires events the playhead passes.
 - **Stops:** MA3 runs on for its slot's afterroll (0.5 s by default) when timecode stops, so a Stop cue within that time still fires.
@@ -146,7 +146,7 @@ The panel runs the Mac app's Show Engine, with the same rules. It has no Start o
 - `src/trigit_plan.lua`: `fromCSV(text, options)` and `fromTrigit(text, options)` turn a Set into a plan. Pure Lua, no MA calls.
 - `src/ma3.lua`: turns a plan into the cues the plugin writes. Pure Lua.
 - `src/commands.lua`: every MA3 command the plugin writes, formatted in one place.
-- `src/engine.lua` and `src/timecode.lua`: TrigIT's Show Engine ported from `Sources/TrigITEngine/ShowEngine.swift` (#47). Pure Lua. `spec/engine_spec.lua` ports the Swift engine tests one for one.
+- `src/engine.lua` and `src/timecode.lua`: TrigIT's Show Engine ported from `Sources/TrigITEngine/ShowEngine.swift` (#47). Pure Lua. `spec/engine_spec.lua` ports the Swift engine tests. Change both engines together.
 - `src/live.lua`: the engine on the console: slot seconds in, MA commands and the panel's log out. Pure Lua.
 - `src/artnet.lua`: ArtTimeCode packets for bridge mode. Pure Lua.
 - `src/json.lua`: a small JSON decoder and encoder for `.trigit` files.

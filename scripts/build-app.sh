@@ -10,6 +10,7 @@ BUNDLE_ID="${TRIGIT_BUNDLE_ID:-com.ncoab.trigit}"
 # The version people see (TRIGIT_VERSION, default the latest v* tag, or 1.0
 # with no tags) and a build number that goes up with every commit.
 TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+TAG="${TAG%%-*}" # numbers only, as release.yml: v0.9.0-beta.1 → v0.9.0
 VERSION="${TRIGIT_VERSION:-${TAG:-v1.0}}"
 VERSION="${VERSION#v}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"

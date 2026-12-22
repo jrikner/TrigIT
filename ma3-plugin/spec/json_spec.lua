@@ -21,3 +21,13 @@ describe("json.decode", function()
         end
     end)
 end)
+
+describe("null in a Set file", function()
+    it("survives a save, so the Mac app doesn't read it as left out", function()
+        local object = json.decode('{"dmxInterface": null, "name": "Lights", "only": {"x": null}}')
+        assert.is_nil(object.dmxInterface)
+        assert.equal('{\n  "dmxInterface" : null,\n  "name" : "Lights",\n  "only" : {\n    "x" : null\n  }\n}', json.encode(object))
+        object.dmxInterface = "en5"
+        assert.truthy(json.encode(object):find('"dmxInterface" : "en5"', 1, true))
+    end)
+end)

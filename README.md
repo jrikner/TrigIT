@@ -102,7 +102,7 @@ This uses the built-in **Simulator**, so you need no timecode, and sends one OSC
 6. **Add an Action.** Under Start Actions, choose **Add → From Resolume or grandMA3 Preset…**, pick **Resolume: launch column**, set Column to 1, and click **Add**. The Action sends `/composition/columns/1/connect` with the value 1 to Resolume.
 7. **Try it.** The Simulator panel is at the bottom of the window. Click **Jump to 5 s before** next to Song 1. Five seconds later the timecode enters the Song and Resolume launches column 1.
 
-TrigIT starts Armed, so the Simulator asks once before it drives the show: **Use the Simulator as the live timecode while Armed?** Click **Use the Simulator**. This guard stops a test run from firing real gear by accident.
+A normal launch starts disarmed: click **Arm** at the top right first, or nothing is sent. While Armed, the Simulator asks once before it drives the show: **Use the Simulator as the live timecode while Armed?** Click **Use the Simulator**. This guard stops a test run from firing real gear by accident.
 
 Switch to **Show** mode (⌘1) to see what you'll watch during a show: the timecode, the current Song, how far into it you are, and the next Song.
 

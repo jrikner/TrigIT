@@ -137,6 +137,52 @@ int main()
 	core.setCues( { { "", "" } }, port );
 	check( eventually( [ & ] { return core.status().message.rfind( "Loaded Test:", 0 ) == 0; } ), "with no Cues, the Set file is the Set again" );
 
+	//A JSON Unicode escape, a host name, an interface, and an Action that can't be sent ahead of one that can.
+	core.loadSetText( R"({"format":"TrigIT Set","version":1,"set":{"id":"2","name":"Caf\u00e9","stopTime":0.5,
+		"destinations":[
+		 {"id":"100","name":"Resolume","host":"localhost","port":)" + port + R"(,"networkInterface":"en7","usesOSC":true},
+		 {"id":"101","name":"Desk","host":"desk.local","port":)" + port + R"(,"usesOSC":true}],
+		"songs":[{"id":"20","name":"Big","start":"04:00:00:00","end":"04:10:00:00","stopActions":[],"startActions":[
+		   {"id":"1","destination":"100","type":"osc","osc":{"address":"/big","arguments":[{"int":3000000000}]}},
+		   {"id":"2","destination":"101","type":"osc","osc":{"address":"/desk","arguments":[]}},
+		   {"id":"3","destination":"100","type":"osc","osc":{"address":"/ok","arguments":[]}}]}]}})" );
+	check( eventually( [ & ] { return core.status().message.rfind( "Loaded Caf\xc3\xa9: 1 Songs", 0 ) == 0; } ), "reads a Set with a Unicode escape" );
+	std::string loaded = core.status().message;
+	check( loaded.find( "Desk needs an IP address, not \"desk.local\"" ) != std::string::npos, "says a Destination's host name won't work" );
+	check( loaded.find( "Resolume's network interface en7 is ignored" ) != std::string::npos, "says a Destination's interface is ignored" );
+	core.takeLog();
+	sendTimecode( sender, core.port(), 4, 0, 0, 0, 1 );
+	std::string ok( "/ok\0,\0\0\0", 8 );
+	check( receive( receiver, 1000 ) == ok, "an Action that can't be sent doesn't stop the ones after it, and localhost works" );
+	std::string log;
+	eventually( [ & ] {
+		for( const std::string& line : core.takeLog() )
+			log += line + "\n";
+		return log.find( "/ok" ) != std::string::npos;
+	} );
+	check( log.find( "Big to Resolume not sent" ) != std::string::npos && log.find( "Big to Desk not sent" ) != std::string::npos,
+	       "the log has every Action, not only the last" );
+
+	//Other Art-Net traffic, arriving faster than a tick, must not hide a Stop.
+	std::string dmx( "Art-Net\0\0\x50\0\x0e\0\0\0\0\0\x02\0\0", 20 );
+	sockaddr_in to = loopback( core.port() );
+	bool stopped   = false;
+	sendTimecode( sender, core.port(), 4, 0, 0, 1, 1 );
+	check( eventually( [ & ] { return core.status().playhead == "04:00:00:01"; } ), "timecode runs again" );
+	for( int i = 0; i < 1000 && !stopped; ++i )
+	{
+		sendto( sender, dmx.data(), int( dmx.size() ), 0, reinterpret_cast< sockaddr* >( &to ), sizeof to );
+		std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+		stopped = core.status().message == "Timecode stopped";
+	}
+	check( stopped, "a Stop is seen while ArtDmx keeps arriving" );
+
+	core.loadSetFile( "" );
+	check( eventually( [ & ] { return core.status().message == "No Set loaded" && core.status().song.empty(); } ), "clearing the Set file unloads it" );
+	sendTimecode( sender, core.port(), 5, 0, 0, 0, 1 );
+	sendTimecode( sender, core.port(), 4, 0, 0, 0, 1 );
+	check( receive( receiver, 200 ).empty(), "and nothing of it fires any more" );
+
 	std::printf( failures ? "%d FAILED\n" : "all passed\n", failures );
 	return failures ? 1 : 0;
 }

@@ -343,4 +343,10 @@ final class NoteClashTests: XCTestCase {
         set.apply(song(2, start: d3))
         XCTAssertEqual(set.noteClashes, [])
     }
+
+    func testCSVImportIgnoresExcelsByteOrderMark() {
+        var set = ShowSet()
+        set.importSongs(csv: "\u{FEFF}Intro,01:00:00:00,01:04:00:00\r\n")
+        XCTAssertEqual(set.songs.map(\.name), ["Intro"])
+    }
 }

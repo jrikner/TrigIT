@@ -67,4 +67,21 @@ final class OSCTests: XCTestCase {
             return digits.count == 1 ? "0" + digits : digits
         }.joined(separator: " ")
     }
+
+    func testBackslashesSurviveTheEditor() {
+        for text in [#"C:\my clips\a"#, #"ends in \"#, #"\"#, #"say \"hi\""#] {
+            XCTAssertEqual(OSCArgument.parseList(OSCArgument.string(text).description), [.string(text)], text)
+        }
+    }
+
+    /// A Set file can't hold these, so learning one would make the Set unsavable.
+    func testRefusesNumbersThatAreNotFinite() {
+        for value in [Float.nan, .infinity, -.infinity] {
+            XCTAssertNil(OSCMessage(decoding: OSCMessage(address: "/a", arguments: [.float(value)]).encoded()))
+        }
+        // A double too large for a float: "/a", ",d", 1e300.
+        let double = Double(1e300).bitPattern
+        let bytes: [UInt8] = [0x2F, 0x61, 0, 0, 0x2C, 0x64, 0, 0] + (0..<8).map { UInt8(truncatingIfNeeded: double >> (56 - 8 * $0)) }
+        XCTAssertNil(OSCMessage(decoding: bytes))
+    }
 }

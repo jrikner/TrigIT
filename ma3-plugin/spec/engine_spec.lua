@@ -694,6 +694,85 @@ describe("Start Notes and Stop Notes", function()
     end)
 end)
 
+describe("Set edits, Fire Stop and frame rates while a Song is current", function()
+    local stop = osc("9", "/stop")
+    local function make(extra)
+        local a = song("1", "A", "01:00:00:00", "01:00:10:00", extra)
+        a.stopActions = { stop }
+        return timeline({ songs = { a }, destinations = { resolume }, stopTime = 2 }, "25", true)
+    end
+    local function edited(change)
+        local a = song("1", "A", "01:00:00:00", "01:00:10:00")
+        a.stopActions = { stop }
+        change(a)
+        return { songs = { a }, destinations = { resolume }, stopTime = 2 }
+    end
+
+    it("doesn't send Stop Actions again at the end after a Fire Stop", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        t:add(t.engine:fireStop("1"))
+        assert.is_nil(t.engine.currentSong)
+        t:play(nil, 200)
+        assert.equal(1, count(t.events, "send"))
+        assert.equal(1, count(t.events, "ended"))
+    end)
+
+    it("clears a deleted Song at once", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        assert.same({ { kind = "currentSongChanged" } }, t.engine:updateSet({ songs = {}, destinations = {}, stopTime = 2 }))
+        assert.is_nil(t.engine.currentSong)
+    end)
+
+    it("clears a Song shortened to before the Playhead while stopped, and sends nothing on resuming", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        t:add(t.engine:tick(t.now + 5))
+        t.now = t.now + 5
+        t:add(t.engine:updateSet(edited(function(a) a["end"] = "01:00:03:00" end)))
+        assert.is_nil(t.engine.currentSong)
+        t:play(nil, 10)
+        assert.equal(0, count(t.events, "send"))
+    end)
+
+    it("still Ends a Song shortened while timecode runs", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        t:add(t.engine:updateSet(edited(function(a) a["end"] = "01:00:03:00" end)))
+        t:play(nil, 1)
+        assert.equal(1, count(t.events, "send"))
+    end)
+
+    it("goes on when the current Song's span is switched off, and its Stop Note still works", function()
+        local note = { channel = 0, note = 60 }
+        local t = make({ startNote = { channel = 0, note = 59 }, stopNote = note })
+        t:play("01:00:05:00", 10)
+        t:add(t.engine:updateSet(edited(function(a)
+            a.start, a["end"], a.startNote, a.stopNote = nil, nil, { channel = 0, note = 59 }, note
+        end)))
+        t:play(nil, 10)
+        assert.equal("1", t.engine.currentSong)
+        t:add(t.engine:handleNoteOn(0, 60, 127))
+        assert.equal(1, count(t.events, "send"))
+    end)
+
+    it("clears a Song left with neither span nor Start Note", function()
+        local t = make()
+        t:play("01:00:05:00", 10)
+        t:add(t.engine:updateSet(edited(function(a) a.start, a["end"] = nil, nil end)))
+        assert.is_nil(t.engine.currentSong)
+    end)
+
+    it("doesn't take a change of frame rate for a Jump", function()
+        local t = make()
+        t:add(t.engine:handle({ timecode = "01:00:05:23", frameRate = "24", timestamp = 1000 }))
+        t:add(t.engine:handle({ timecode = "01:00:06:00", frameRate = "30", timestamp = 1000 + 1 / 24 }))
+        t:add(t.engine:handle({ timecode = "01:00:06:12", frameRate = "24", timestamp = 1000.5 + 1 / 24 }))
+        assert.equal(0, count(t.events, "jumped"))
+    end)
+end)
+
 describe("timecode", function()
     it("counts frames as the Mac app does, drop-frame included", function()
         assert.equal(90000, timecode.index("01:00:00:00", "25"))

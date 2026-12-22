@@ -13,9 +13,12 @@ modules.version = function() return "0.1.0" end
 modules["json"] = function()
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- A small JSON decoder: enough for .trigit Set files, in plain Lua 5.4.
--- null decodes as nil. Errors are raised with the byte position.
+-- null decodes as nil; an object remembers which keys were null, so encoding it
+-- again keeps them ("dmxInterface": null isn't the same as leaving it out).
+-- Errors are raised with the byte position.
 
 local json = {}
+local nulls = setmetatable({}, { __mode = "k" }) -- object -> { [key] = true }
 
 local escapes = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
 
@@ -82,6 +85,10 @@ function json.decode(text)
                 if peek() ~= ":" then fail("expected ':'") end
                 pos = pos + 1
                 object[key] = value()
+                if object[key] == nil then
+                    nulls[object] = nulls[object] or {}
+                    nulls[object][key] = true
+                end
             end)
             return object
         elseif c == "[" then
@@ -130,7 +137,7 @@ function json.encode(value, indent)
         error("can't write a " .. kind .. " as JSON")
     end
     local inner = indent .. "  "
-    if next(value) == nil then return "[]" end
+    if next(value) == nil and not nulls[value] then return "[]" end
     if #value > 0 then
         local items = {}
         for i, item in ipairs(value) do items[i] = inner .. json.encode(item, inner) end
@@ -138,9 +145,12 @@ function json.encode(value, indent)
     end
     local keys = {}
     for key in pairs(value) do keys[#keys + 1] = assert(type(key) == "string" and key, "JSON object keys must be strings") end
+    for key in pairs(nulls[value] or {}) do if value[key] == nil then keys[#keys + 1] = key end end
     table.sort(keys)
     local items = {}
-    for i, key in ipairs(keys) do items[i] = inner .. json.encode(key) .. " : " .. json.encode(value[key], inner) end
+    for i, key in ipairs(keys) do
+        items[i] = inner .. json.encode(key) .. " : " .. (value[key] == nil and "null" or json.encode(value[key], inner))
+    end
     return "{\n" .. table.concat(items, ",\n") .. "\n" .. indent .. "}"
 end
 
@@ -332,8 +342,14 @@ local function build(songs, destinations, frameRate, warnings)
                     warn(song.where, ("%s has frame %d, past the last frame at %s fps"):format(time, frames, frameRate))
                 end
             end
+            -- Drop-frame has no frames 0 and 1 at these minutes: the first real one.
+            local first = song.start
+            if frameRate == "29.97 DF" and first:match(":00:0[01]$") and tonumber(first:sub(4, 5)) % 10 ~= 0 then
+                first = first:sub(1, -3) .. "02"
+                warn(song.where, ("%s doesn't exist in drop-frame timecode; starts at %s"):format(song.start, first))
+            end
             for _, phase in ipairs({ "start", "stop" }) do
-                local time = phase == "start" and song.start or nextFrame(song["end"], frameRate)
+                local time = phase == "start" and first or nextFrame(song["end"], frameRate)
                 for _, action in ipairs(song[phase .. "Actions"]) do
                     local destination, transport = action.destination, TRANSPORT[action.type]
                     local command, release = commandFor(action, destination)
@@ -352,8 +368,9 @@ local function build(songs, destinations, frameRate, warnings)
         end
     end
 
-    -- Timecode order; Actions keep their list order within one time.
-    for i, event in ipairs(events) do event.order = i end
+    -- Timecode order. At one time a Song's Stop Actions go before the next
+    -- Song's Start Actions, as in the app; Actions keep their list order.
+    for i, event in ipairs(events) do event.order = i + (event.phase == "start" and #events or 0) end
     table.sort(events, function(a, b) return a.time < b.time or a.time == b.time and a.order < b.order end)
     for _, event in ipairs(events) do event.order = nil end
 
@@ -584,6 +601,7 @@ end
 -- app's importer would refuse are reported in its warnings, with line numbers.
 function plan.fromCSV(text, options)
     local frameRate = checkRate(options)
+    text = text:gsub("^\u{FEFF}", "") -- Excel's "CSV UTF-8" starts with a byte order mark
     local lines = {}
     for line in (text:gsub("\r\n", "\n"):gsub("\r", "\n") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
     local separator = detectSeparator(lines)
@@ -887,9 +905,25 @@ function Engine:setArmed(armed)
     return { { kind = "armedChanged", armed = armed } }
 end
 
--- Replaces the Set. Nothing fires here; the next reading applies it.
+-- Replaces the Set. Nothing fires here; the next reading applies it. Three
+-- things can't wait for a reading and are cleared now (as ShowEngine.updateSet):
+-- a deleted Song, a Song left with no span and no Start Note, and, while
+-- timecode is stopped, a timecode-only Song that no longer contains the Playhead.
 function Engine:updateSet(set)
     self.set = prepare(set)
+    local waits, at = self.isStopped or not self.lastReading, self.playhead
+    local function isStale(id, timecodeOnly)
+        local song = self:song(id)
+        if not song then return true end
+        if song.start and (not waits or not at or (song.start <= at and at <= song["end"])) then return false end
+        return not timecodeOnly or not song.startNote
+    end
+    if self.timecodeSong and isStale(self.timecodeSong, false) then self.timecodeSong = nil end
+    if self.currentSong and isStale(self.currentSong, true) then
+        self.currentSong = nil
+        return { { kind = "currentSongChanged", song = nil } }
+    end
+    return {}
 end
 
 -- The sends for one of a Song's Action lists, in list order. Automatic sends
@@ -922,12 +956,14 @@ function Engine:finish(songID, cause)
 end
 
 -- A Jump is any landing far from where natural playback from the previous
--- reading would be by now.
+-- reading would be by now. Compared in seconds, each reading at its own rate,
+-- so a change of frame rate alone isn't a Jump.
 function Engine:isJump(previous, reading)
-    local rate = reading.frameRate
     local elapsed = math.max(0, reading.timestamp - previous.timestamp)
-    local expected = timecode.index(previous.timecode, rate) + elapsed * timecode.RATES[rate].real
-    return math.abs(timecode.index(reading.timecode, rate) - expected) > engine.JUMP_TOLERANCE_FRAMES
+    local from, to = timecode.RATES[previous.frameRate].real, timecode.RATES[reading.frameRate].real
+    local expected = timecode.index(previous.timecode, previous.frameRate) / from + elapsed
+    return math.abs(timecode.index(reading.timecode, reading.frameRate) / to - expected)
+        > engine.JUMP_TOLERANCE_FRAMES / math.min(from, to)
 end
 
 function Engine:follow(reading)
@@ -1095,11 +1131,17 @@ function Engine:fire(songID)
         self:sends(songID, "startActions", "manualFire", true))
 end
 
--- Sends a Song's Stop Actions by hand, even while disarmed.
+-- Sends a Song's Stop Actions by hand, even while disarmed. It is then no
+-- longer current, so playing past its end doesn't send them again.
 function Engine:fireStop(songID)
     if not self:song(songID) then return {} end
-    return append({ { kind = "ended", song = songID, cause = "manual" } },
+    local events = append({ { kind = "ended", song = songID, cause = "manual" } },
         self:sends(songID, "stopActions", "manualStop", true))
+    if self.currentSong == songID then
+        self.currentSong = nil
+        events[#events + 1] = { kind = "currentSongChanged", song = nil }
+    end
+    return events
 end
 
 return engine
@@ -1127,7 +1169,7 @@ Live.__index = Live
 -- the In & Out OSC line number for a Set Destination, or nil if it has none.
 function live.new(set, rate, lineFor, armed)
     local names = {}
-    for _, song in ipairs(set.songs or {}) do names[song.id] = song.name end
+    for _, song in ipairs(set.songs or {}) do names[song.id] = song.name or "" end
     return setmetatable({
         engine = engine.new(set, armed), rate = rate, lineFor = lineFor, names = names,
         log = {}, outbox = {}, later = {}, fired = {}, positions = {},
@@ -1212,8 +1254,16 @@ end
 
 -- An edited Set (#96): the engine takes it without firing anything.
 function Live:updateSet(set)
-    for _, song in ipairs(set.songs or {}) do self.names[song.id] = song.name end
-    self.engine:updateSet(set)
+    for _, song in ipairs(set.songs or {}) do self.names[song.id] = song.name or "" end
+    self:apply(self.engine:updateSet(set), 0)
+end
+
+-- Every Note Off and DMX release still due, now, for a show that is ending.
+function Live:release()
+    local out = {}
+    for _, due in ipairs(self.later) do out[#out + 1] = due.command end
+    self.later = {}
+    return out
 end
 
 function Live:setArmed(armed) self:apply(self.engine:setArmed(armed), 0) end
@@ -1696,7 +1746,7 @@ local function chooseOptions(setName, eventCount, follow)
         if reply.result ~= 1 then return nil end
         local options = {
             timecode = tonumber(reply.inputs.Timecode), sequence = tonumber(reply.inputs.Sequence),
-            rate = RATES[reply.selectors["Frame rate"]], slot = reply.selectors["Timecode slot"],
+            rate = RATES[reply.selectors[" Frame rate"]], slot = reply.selectors["   Timecode slot"],
         }
         local problem
         local existingTC = options.timecode and DataPool().Timecodes[options.timecode]
@@ -1975,7 +2025,13 @@ end
 
 local state = { pending = nil, notice = "", lastTime = {} }
 
+-- Ends the running show's notes and DMX pulses before it goes away.
+local function release()
+    for _, command in ipairs(state.show and state.show:release() or {}) do Cmd(command) end
+end
+
 local function follow()
+    release()
     state.lastTime, state.lastMove = {}, nil
     state.source, state.bridgeRole, state.sent, state.frames = live.source(state.rate), nil, nil, nil
     state.show = state.set and live.new(state.set, state.rate, lineFor, false)
@@ -2039,12 +2095,12 @@ end
 -- Every edit is saved at once, and the running show takes it without firing
 -- anything (Engine:updateSet), Armed or not, as in the Mac app.
 local function changed()
+    state.text = setedit.encode(state.set) -- what Import Show writes
     local file = io.open(state.file.path, "wb")
-    if not file then
+    local written = file and file:write(state.text)
+    local closed = file and file:close() -- a full disk may only show here
+    if not (written and closed) then
         say("can't save", "Could not write " .. state.file.path .. ". The change is kept until TrigIT stops.")
-    else
-        file:write(setedit.encode(state.set))
-        file:close()
     end
     if state.show then state.show:updateSet(state.set) else follow() end
 end
@@ -2653,7 +2709,7 @@ local function command(request)
             return state.show:fireStop(current, Time())
         end
         for _, song in ipairs(state.set.songs) do
-            if song.name:lower() == request.song:lower() then return state.show:fire(song.id, Time()) end
+            if (song.name or ""):lower() == request.song:lower() then return state.show:fire(song.id, Time()) end
         end
         return ErrPrintf(('TrigIT: no Song named "%s" in %s'):format(request.song, state.file.name))
     end
@@ -2721,7 +2777,7 @@ local function main(_, text)
     Printf("TrigIT " .. require("version") .. " is running. Closing its panel leaves it running; run the plugin again to reopen it, Quit to stop it.")
     command(request) -- opens the panel when asked to, or with no argument
 
-    while state.token == token and not state.quit do
+    local function step()
         local now = Time()
         local action = state.pending
         state.pending = nil
@@ -2731,8 +2787,9 @@ local function main(_, text)
             if not ok then ErrPrintf("TrigIT: " .. tostring(problem)) end
         end
         local show = state.show
-        for role, number in pairs({ primary = state.slot, backup = state.backup }) do
-            local slot = Root().TimecodeSlots[number]
+        for _, role in ipairs({ "primary", "backup" }) do -- the Primary first, always
+            local number = role == "primary" and state.slot or state.backup
+            local slot = number and Root().TimecodeSlots[number]
             local time = slot and slot.Time
             local last = state.lastTime[role]
             -- The slot's first value may be left from long ago: follow it once it moves.
@@ -2764,10 +2821,19 @@ local function main(_, text)
             if state.ui and IsObjectValid(state.ui.base) then keepPlace(state.ui) end
         end
         if state.ui and IsObjectValid(state.ui.base) then render(state.ui, now) end
+    end
+
+    -- One bad frame mustn't end the show: say what went wrong, once, and go on.
+    local lastProblem
+    while state.token == token and not state.quit do
+        local ok, problem = pcall(step)
+        if not ok and problem ~= lastProblem then ErrPrintf("TrigIT: " .. tostring(problem)) end
+        lastProblem = not ok and problem or lastProblem
         coroutine.yield(0)
     end
 
     if state.token and state.token ~= token then return end -- a newer run in this same state took over
+    release()
     if state.show then state.show:setArmed(false) end
     state.token, state.show = nil, nil
     -- The panel stays: removing it from here right after its Quit dialog

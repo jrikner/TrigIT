@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Foundation
 import XCTest
 import TrigITProtocols
 
@@ -146,5 +147,12 @@ final class DMXPulseMixerTests: XCTestCase {
         XCTAssertEqual(DMXPulse(universe: 0, channel: 1, duration: 0).duration, DMXPulse.durationRange.lowerBound)
         XCTAssertEqual(DMXPulse(universe: 0, channel: 1).value, 255)
         XCTAssertEqual(DMXPulse(universe: 0, channel: 1).duration, 0.5)
+    }
+
+    /// A hand-edited Set with channel 513 crashed the mixer when it fired.
+    func testDecodedPulsesAreClampedToo() throws {
+        let json = #"{"universe": 1, "channel": 513, "value": 255, "duration": 99}"#
+        XCTAssertEqual(try JSONDecoder().decode(DMXPulse.self, from: Data(json.utf8)),
+                       DMXPulse(universe: 1, channel: 512, value: 255, duration: 10))
     }
 }

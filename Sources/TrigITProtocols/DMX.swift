@@ -25,6 +25,14 @@ public struct DMXPulse: Hashable, Sendable, Codable {
         self.duration = min(max(duration, Self.durationRange.lowerBound), Self.durationRange.upperBound)
     }
 
+    /// Through the same limits as `init`: channel 513 in a hand-edited Set
+    /// would otherwise crash the mixer when it fires.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(universe: try c.decode(Int.self, forKey: .universe), channel: try c.decode(Int.self, forKey: .channel),
+                  value: try c.decode(UInt8.self, forKey: .value), duration: try c.decode(Double.self, forKey: .duration))
+    }
+
     public var summary: String {
         "Pulse universe \(universe) channel \(channel) = \(value) for \(Int((duration * 1000).rounded())) ms"
     }

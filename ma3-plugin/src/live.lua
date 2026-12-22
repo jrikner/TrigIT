@@ -18,7 +18,7 @@ Live.__index = Live
 -- the In & Out OSC line number for a Set Destination, or nil if it has none.
 function live.new(set, rate, lineFor, armed)
     local names = {}
-    for _, song in ipairs(set.songs or {}) do names[song.id] = song.name end
+    for _, song in ipairs(set.songs or {}) do names[song.id] = song.name or "" end
     return setmetatable({
         engine = engine.new(set, armed), rate = rate, lineFor = lineFor, names = names,
         log = {}, outbox = {}, later = {}, fired = {}, positions = {},
@@ -103,8 +103,16 @@ end
 
 -- An edited Set (#96): the engine takes it without firing anything.
 function Live:updateSet(set)
-    for _, song in ipairs(set.songs or {}) do self.names[song.id] = song.name end
-    self.engine:updateSet(set)
+    for _, song in ipairs(set.songs or {}) do self.names[song.id] = song.name or "" end
+    self:apply(self.engine:updateSet(set), 0)
+end
+
+-- Every Note Off and DMX release still due, now, for a show that is ending.
+function Live:release()
+    local out = {}
+    for _, due in ipairs(self.later) do out[#out + 1] = due.command end
+    self.later = {}
+    return out
 end
 
 function Live:setArmed(armed) self:apply(self.engine:setArmed(armed), 0) end

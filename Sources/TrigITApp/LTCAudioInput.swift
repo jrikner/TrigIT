@@ -106,6 +106,10 @@ final class LTCAudioInput {
     var onLevel: ((Float) -> Void)?
 
     private var engine: AVAudioEngine?
+    private var configurationObserver: NSObjectProtocol?
+    /// After the device's setup changes, how long until reading starts again:
+    /// long enough for a sample-rate change to settle.
+    private static let restartDelay = 0.5
 
     /// Starts reading `channel` (0-based) of `device`. Replaces any running input.
     func start(device: AudioDeviceID, channel: Int, completion: @escaping (Error?) -> Void) {
@@ -123,6 +127,8 @@ final class LTCAudioInput {
     }
 
     func stop() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -177,5 +183,23 @@ final class LTCAudioInput {
         engine.prepare()
         try engine.start()
         self.engine = engine
+        // Another program changing the interface's sample rate stops the engine.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in self?.restartIfStopped(device: device, channel: channel) }
+    }
+
+    /// Tries until the engine runs again, or this input is stopped or replaced.
+    private func restartIfStopped(device: AudioDeviceID, channel: Int) {
+        let stopped = engine
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.restartDelay) { [weak self] in
+            guard let self, let stopped, self.engine === stopped, !stopped.isRunning else { return }
+            do {
+                try self.startEngine(device: device, channel: channel)
+            } catch {
+                self.engine = stopped // startEngine cleared it; still this input's turn
+                self.restartIfStopped(device: device, channel: channel)
+            }
+        }
     }
 }

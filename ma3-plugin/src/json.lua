@@ -1,8 +1,11 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- A small JSON decoder: enough for .trigit Set files, in plain Lua 5.4.
--- null decodes as nil. Errors are raised with the byte position.
+-- null decodes as nil; an object remembers which keys were null, so encoding it
+-- again keeps them ("dmxInterface": null isn't the same as leaving it out).
+-- Errors are raised with the byte position.
 
 local json = {}
+local nulls = setmetatable({}, { __mode = "k" }) -- object -> { [key] = true }
 
 local escapes = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
 
@@ -69,6 +72,10 @@ function json.decode(text)
                 if peek() ~= ":" then fail("expected ':'") end
                 pos = pos + 1
                 object[key] = value()
+                if object[key] == nil then
+                    nulls[object] = nulls[object] or {}
+                    nulls[object][key] = true
+                end
             end)
             return object
         elseif c == "[" then
@@ -117,7 +124,7 @@ function json.encode(value, indent)
         error("can't write a " .. kind .. " as JSON")
     end
     local inner = indent .. "  "
-    if next(value) == nil then return "[]" end
+    if next(value) == nil and not nulls[value] then return "[]" end
     if #value > 0 then
         local items = {}
         for i, item in ipairs(value) do items[i] = inner .. json.encode(item, inner) end
@@ -125,9 +132,12 @@ function json.encode(value, indent)
     end
     local keys = {}
     for key in pairs(value) do keys[#keys + 1] = assert(type(key) == "string" and key, "JSON object keys must be strings") end
+    for key in pairs(nulls[value] or {}) do if value[key] == nil then keys[#keys + 1] = key end end
     table.sort(keys)
     local items = {}
-    for i, key in ipairs(keys) do items[i] = inner .. json.encode(key) .. " : " .. json.encode(value[key], inner) end
+    for i, key in ipairs(keys) do
+        items[i] = inner .. json.encode(key) .. " : " .. (value[key] == nil and "null" or json.encode(value[key], inner))
+    end
     return "{\n" .. table.concat(items, ",\n") .. "\n" .. indent .. "}"
 end
 

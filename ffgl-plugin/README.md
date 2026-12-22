@@ -13,7 +13,7 @@ TrigIT's Show Engine as an FFGL effect. It runs inside Resolume, so there is no 
 | Start and Stop Notes | yes | no |
 | Making cues | the Set editor | 16 Cues typed into the effect's parameters, or a Set file made elsewhere |
 
-A Set with other Actions still loads; they are skipped, and Resolume's log says how many.
+A Set with other Actions still loads; they are skipped, and Resolume's log says how many. A Destination needs an IP address (or `localhost`): one with a host name isn't sent to, and a Destination's network interface is ignored. The log says so for both when the Set loads.
 
 ## Install
 
@@ -32,7 +32,7 @@ A Set with other Actions still loads; they are skipped, and Resolume's log says 
 4. Switch **Show timecode** on. The Playhead is drawn over the output: dashes until timecode arrives, grey while disarmed, green while Armed, red on a timecode alert. Switch it off for the show.
 5. Switch **Armed** on. Songs fire only while Armed.
 
-Resolume saves the settings with the composition. What fired, and anything that could not be sent, is written to Resolume's log, each line starting `TrigIT:`.
+Resolume saves the settings with the composition. Clearing the Set file unloads the Set. What fired, and anything that could not be sent, is written to Resolume's log, each line starting `TrigIT:`.
 
 The plugin loads the Set when you choose it and when the composition opens. After changing the file, choose it again.
 

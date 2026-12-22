@@ -184,6 +184,8 @@ extension ShowSet {
     @discardableResult
     public mutating func importSongs(csv text: String) -> SongImportReport {
         var report = SongImportReport()
+        // Excel's "CSV UTF-8" starts with a byte order mark.
+        let text = text.first == "\u{FEFF}" ? text.dropFirst() : text[...]
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let separator = Self.detectSeparator(lines)
         var isFirstRow = true

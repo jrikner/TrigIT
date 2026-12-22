@@ -12,7 +12,13 @@ local host = {}
 host.send = function() return false end
 
 local RATES = { [0] = "24", "25", "29.97 DF", "30" }
-local state = { armed = false, names = {}, message = "No Set loaded" }
+local state = { armed = false, names = {}, message = "No Set loaded", log = {} }
+
+-- Shows `text` as the last message and adds it to the log.
+local function say(text)
+    state.message = text
+    state.log[#state.log + 1] = text
+end
 
 -- The timecode ("hh:mm:ss:ff") and frame rate of an ArtTimeCode packet, as
 -- Sources/TrigITProtocols/ArtNetTimecode.swift reads it; nil for anything else.
@@ -39,7 +45,9 @@ function host.osc(message)
     local tags, values = ",", {}
     for _, argument in ipairs(message.arguments or {}) do
         if argument.int then
-            tags, values[#values + 1] = tags .. "i", (">i4"):pack(math.floor(argument.int))
+            local int = math.tointeger(argument.int)
+            if not int or int < -2^31 or int >= 2^31 then return nil, "an OSC int must be a whole number that fits in 32 bits" end
+            tags, values[#values + 1] = tags .. "i", (">i4"):pack(int)
         elseif argument.float then
             tags, values[#values + 1] = tags .. "f", (">f"):pack(argument.float)
         elseif argument.string then
@@ -51,35 +59,62 @@ function host.osc(message)
     return padded(address) .. padded(tags) .. table.concat(values)
 end
 
+local function isIPv4(host)
+    local parts = { tostring(host):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$") }
+    for _, part in ipairs(parts) do
+        if tonumber(part) > 255 then return false end
+    end
+    return #parts == 4
+end
+
 local function send(event)
     local song, action, destination = state.names[event.song] or "?", event.action, event.destination
     local what = ("%s to %s"):format(song, tostring(destination.name))
-    if action.type ~= "osc" then
-        state.message = what .. " not sent: the FFGL plugin sends OSC only"
-        return
-    end
+    if action.type ~= "osc" then return say(what .. " not sent: the FFGL plugin sends OSC only") end
     local bytes, reason = host.osc(action.osc)
+    -- The core doesn't look names up: that could hold up timecode for seconds.
+    local address = destination.host == "localhost" and "127.0.0.1" or tostring(destination.host)
+    local port = math.tointeger(destination.port)
     if bytes and destination.usesOSC == false then bytes, reason = nil, "OSC is off for this Destination" end
-    if bytes and not host.send(tostring(destination.host), destination.port, bytes) then
-        bytes, reason = nil, "could not send to " .. tostring(destination.host)
-    end
-    state.message = bytes and (what .. ": " .. action.osc.address) or (what .. " not sent: " .. reason)
+    if bytes and not isIPv4(address) then bytes, reason = nil, ("%q is not an IP address"):format(address) end
+    if bytes and not port then bytes, reason = nil, "the Destination has no port" end
+    if bytes and not host.send(address, port, bytes) then bytes, reason = nil, "could not send to " .. address end
+    say(bytes and (what .. ": " .. action.osc.address) or (what .. " not sent: " .. reason))
 end
 
 local function apply(events)
     for _, event in ipairs(events) do
         if event.kind == "send" then
-            send(event)
+            -- A bad Action in a hand-made Set must not stop the ones after it.
+            local ok, problem = pcall(send, event)
+            if not ok then say((state.names[event.song] or "?") .. ": an Action was not sent: " .. tostring(problem)) end
         elseif event.kind == "missingDestination" then
-            state.message = (state.names[event.song] or "?") .. ": an Action has no Destination"
+            say((state.names[event.song] or "?") .. ": an Action has no Destination")
         elseif event.kind == "currentSongChanged" then
             state.song = event.song
         elseif event.kind == "alertChanged" then
             state.alert = event.alert
         elseif event.kind == "stopped" then
-            state.message = "Timecode stopped"
+            say("Timecode stopped")
         end
     end
+end
+
+-- What a Set's Destinations ask for that this plugin doesn't do.
+local function destinationWarnings(set)
+    local warnings = {}
+    for _, destination in ipairs(set.destinations or {}) do
+        if destination.usesOSC ~= false then
+            local name, address = tostring(destination.name), tostring(destination.host)
+            if address ~= "localhost" and not isIPv4(address) then
+                warnings[#warnings + 1] = ("%s needs an IP address, not %q"):format(name, address)
+            end
+            if destination.networkInterface then
+                warnings[#warnings + 1] = ("%s's network interface %s is ignored"):format(name, tostring(destination.networkInterface))
+            end
+        end
+    end
+    return warnings
 end
 
 -- Makes `set` the running Set, keeping the Playhead and the current Song.
@@ -94,9 +129,11 @@ local function install(set, what)
             end
         end
     end
-    if state.engine then state.engine:updateSet(set) else state.engine = engine.new(set, state.armed) end
-    state.message = ("Loaded %s: %d Songs"):format(what, #(set.songs or {}))
-    if skipped > 0 then state.message = state.message .. (", %d Actions are not OSC and will not be sent"):format(skipped) end
+    if state.engine then apply(state.engine:updateSet(set) or {}) else state.engine = engine.new(set, state.armed) end
+    local message = ("Loaded %s: %d Songs"):format(what, #(set.songs or {}))
+    if skipped > 0 then message = message .. (", %d Actions are not OSC and will not be sent"):format(skipped) end
+    for _, warning in ipairs(destinationWarnings(set)) do message = message .. ", " .. warning end
+    say(message)
 end
 
 -- The last timecode before `start`, as a string that sorts just below it.
@@ -171,22 +208,29 @@ local function rebuild()
     elseif state.fileSet then
         install(state.fileSet, tostring(state.fileSet.name))
     else
-        if state.engine then state.engine:updateSet({}) end
-        state.message = "No Set loaded"
+        state.names, state.song = {}, nil
+        if state.engine then apply(state.engine:updateSet({}) or {}) end
+        say("No Set loaded")
     end
-    if problem then state.message = problem end
+    if problem then say(problem) end
 end
 
 -- Loads the text of a .trigit file. Returns whether it is a Set.
 function host.load(text)
     local ok, document = pcall(json.decode, text)
     if not ok or type(document) ~= "table" or document.format ~= "TrigIT Set" or type(document.set) ~= "table" then
-        state.message = "Not a TrigIT Set file"
+        say("Not a TrigIT Set file")
         return false
     end
     state.fileSet = document.set
     rebuild()
     return true
+end
+
+-- Forgets the Set file, leaving any Cues.
+function host.unload()
+    state.fileSet = nil
+    rebuild()
 end
 
 -- The Cue parameters: lists of times and targets, and Resolume's OSC port.
@@ -211,6 +255,13 @@ end
 
 function host.tick(now)
     if state.engine then apply(state.engine:tick(now)) end
+end
+
+-- What happened since the last call, oldest first.
+function host.takeLog()
+    local log = state.log
+    state.log = {}
+    return log
 end
 
 -- Playhead, current Song's name, armed, alert, last message.

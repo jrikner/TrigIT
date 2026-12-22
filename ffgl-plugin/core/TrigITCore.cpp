@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -25,7 +27,7 @@ static void closeSocket( Socket s ) { closesocket( s ); }
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int Socket;
@@ -38,6 +40,8 @@ namespace trigit
 /// How often the engine hears that time has passed, for Stop and lost-source
 /// detection. Firing does not wait for it: a packet wakes the thread at once.
 static const int TICK_MILLISECONDS = 10;
+/// Log lines kept while nobody takes them; the oldest go first.
+static const size_t MAX_LOG_LINES = 500;
 
 static const char bootstrap[] = R"(
 local chunks, loaded = ..., {}
@@ -52,6 +56,7 @@ struct Core::Impl
 {
 	mutable std::mutex mutex;//Guards everything the host's threads share with ours.
 	Status status;
+	std::deque< std::string > log;
 	std::string pendingText, pendingPath, pendingCuePort;
 	std::vector< std::pair< std::string, std::string > > pendingCues;
 	bool hasPendingCues = false;
@@ -70,10 +75,45 @@ struct Core::Impl
 		return std::chrono::duration< double >( std::chrono::steady_clock::now().time_since_epoch() ).count();
 	}
 
+	/// With `mutex` held.
+	void addToLog( const std::string& line )
+	{
+		log.push_back( line );
+		if( log.size() > MAX_LOG_LINES )
+			log.pop_front();
+	}
+
 	void say( const std::string& message )
 	{
 		std::lock_guard< std::mutex > lock( mutex );
 		status.message = message;
+		addToLog( message );
+	}
+
+	/// Shows a problem of ours, and logs it once however often it repeats.
+	void setNotice( const std::string& text )
+	{
+		if( text == notice )
+			return;
+		notice = text;
+		std::lock_guard< std::mutex > lock( mutex );
+		addToLog( notice );
+	}
+
+	/// Waits up to a tick for a datagram on `input`; true if one is there.
+	bool waitForPacket()
+	{
+#ifdef _WIN32
+		fd_set set;
+		FD_ZERO( &set );
+		FD_SET( input, &set );
+		timeval timeout{ 0, TICK_MILLISECONDS * 1000 };
+		return select( 0, &set, nullptr, nullptr, &timeout ) > 0;
+#else
+		//Not select: the host may have over 1024 files open, and FD_SET would write out of bounds.
+		pollfd waiting{ input, POLLIN, 0 };
+		return poll( &waiting, 1, TICK_MILLISECONDS ) > 0;
+#endif
 	}
 
 	/// host.send(address, port, bytes): one UDP datagram; true if it went out.
@@ -104,6 +144,7 @@ struct Core::Impl
 		luaL_requiref( lua, LUA_STRLIBNAME, luaopen_string, 1 );
 		luaL_requiref( lua, LUA_TABLIBNAME, luaopen_table, 1 );
 		luaL_requiref( lua, LUA_MATHLIBNAME, luaopen_math, 1 );
+		luaL_requiref( lua, LUA_UTF8LIBNAME, luaopen_utf8, 1 );//json.lua decodes \u escapes with it.
 		lua_settop( lua, 0 );
 
 		if( luaL_loadbuffer( lua, bootstrap, sizeof bootstrap - 1, "=bootstrap" ) != LUA_OK )
@@ -137,7 +178,7 @@ struct Core::Impl
 		if( lua_pcall( lua, arguments, results, 0 ) == LUA_OK )
 			return true;
 		const char* error = lua_tostring( lua, -1 );
-		notice = std::string( "TrigIT error: " ) + ( error ? error : "?" );
+		setNotice( std::string( "TrigIT error: " ) + ( error ? error : "?" ) );
 		lua_pop( lua, 1 );
 		return false;
 	}
@@ -191,17 +232,24 @@ struct Core::Impl
 			cuePort.swap( pendingCuePort );
 			hasPendingText = hasPendingPath = hasPendingArmed = hasPendingCues = false;
 		}
-		if( loadText || loadPath )
+		if( loadText || loadPath || setCues )
 			notice.clear();
-		if( loadPath )
+		if( loadPath && path.empty() )
+			call( "unload", 0, [] { return 0; } );
+		else if( loadPath )
 		{
+#ifdef _WIN32
+			//The path is UTF-8; a plain string would be read in the system's code page.
+			std::ifstream file( std::filesystem::u8path( path ), std::ios::binary );
+#else
 			std::ifstream file( path, std::ios::binary );
+#endif
 			std::stringstream contents;
 			contents << file.rdbuf();
 			if( file )
 				text = contents.str(), loadText = true;
 			else
-				notice = "Could not read " + path;
+				setNotice( "Could not read " + path );
 		}
 		if( loadText && call( "load", 1, [ & ] { lua_pushlstring( lua, text.data(), text.size() ); return 1; } ) )
 			lua_pop( lua, 1 );
@@ -234,8 +282,22 @@ struct Core::Impl
 		next.alert    = lua_tostring( lua, -2 );
 		next.message  = notice.empty() ? lua_tostring( lua, -1 ) : notice;
 		lua_pop( lua, 5 );
+		std::vector< std::string > lines;
+		if( call( "takeLog", 1, [] { return 0; } ) )
+		{
+			lua_Integer count = luaL_len( lua, -1 );
+			for( lua_Integer i = 1; i <= count; ++i )
+			{
+				if( lua_rawgeti( lua, -1, i ) == LUA_TSTRING )
+					lines.push_back( lua_tostring( lua, -1 ) );
+				lua_pop( lua, 1 );
+			}
+			lua_pop( lua, 1 );
+		}
 		std::lock_guard< std::mutex > lock( mutex );
 		status = std::move( next );
+		for( const std::string& line : lines )
+			addToLog( line );
 	}
 
 	void run( uint16_t port )
@@ -249,31 +311,32 @@ struct Core::Impl
 		}
 		bool listening = input != NO_SOCKET;
 		char buffer[ 1500 ];
+		double lastTick = 0.0;
 		while( running )
 		{
 			applyPending();
-			bool received = false;
 			if( listening )
 			{
-				fd_set set;
-				FD_ZERO( &set );
-				FD_SET( input, &set );
-				timeval timeout{ 0, TICK_MILLISECONDS * 1000 };
-				if( select( static_cast< int >( input ) + 1, &set, nullptr, nullptr, &timeout ) > 0 )
+				if( waitForPacket() )
 				{
-					int size = static_cast< int >( recv( input, buffer, sizeof buffer, 0 ) );
+					int size  = static_cast< int >( recv( input, buffer, sizeof buffer, 0 ) );
 					double at = now();
-					received  = size > 0;
-					if( received )
+					if( size > 0 )
 						call( "packet", 0, [ & ] { lua_pushlstring( lua, buffer, size ); lua_pushnumber( lua, at ); return 2; } );
 				}
 			}
 			else
 				std::this_thread::sleep_for( std::chrono::milliseconds( TICK_MILLISECONDS ) );
-			if( !received )
-				call( "tick", 0, [ & ] { lua_pushnumber( lua, now() ); return 1; } );
+			//By the clock, not only when the port is quiet: other Art-Net traffic
+			//(ArtDmx) can arrive faster than a tick, and must not hide a Stop.
+			double time = now();
+			if( time - lastTick >= TICK_MILLISECONDS / 1000.0 )
+			{
+				lastTick = time;
+				call( "tick", 0, [ & ] { lua_pushnumber( lua, time ); return 1; } );
+			}
 			if( !listening && notice.empty() )
-				notice = "Art-Net port " + std::to_string( port ) + " could not be opened";
+				setNotice( "Art-Net port " + std::to_string( port ) + " could not be opened" );
 			publishStatus();
 		}
 	}
@@ -336,6 +399,14 @@ Status Core::status() const
 {
 	std::lock_guard< std::mutex > lock( impl->mutex );
 	return impl->status;
+}
+
+std::vector< std::string > Core::takeLog()
+{
+	std::lock_guard< std::mutex > lock( impl->mutex );
+	std::vector< std::string > lines( impl->log.begin(), impl->log.end() );
+	impl->log.clear();
+	return lines;
 }
 
 uint16_t Core::port() const
