@@ -148,12 +148,10 @@ public:
 		shader.Set( "show", showTimecode ? 1.0f : 0.0f );
 
 		trigit::Status status = core ? core->status() : trigit::Status();
-		if( status.message != lastMessage )
-		{
-			//Resolume's log is the plugin's Fire Log.
-			lastMessage = status.message;
-			FFGLLog::LogToHost( ( "TrigIT: " + lastMessage ).c_str() );
-		}
+		//Resolume's log is the plugin's Fire Log.
+		if( core )
+			for( const std::string& line : core->takeLog() )
+				FFGLLog::LogToHost( ( "TrigIT: " + line ).c_str() );
 		if( showTimecode )
 		{
 			//"hh:mm:ss:ff" has its digits at 0,1 3,4 6,7 9,10.
@@ -201,8 +199,8 @@ public:
 		if( index == PARAM_SET )
 		{
 			setPath = text;
-			if( core && !setPath.empty() )
-				core->loadSetFile( setPath );
+			if( core )
+				core->loadSetFile( setPath );//Empty: the Set was cleared.
 			return FF_SUCCESS;
 		}
 		std::string* cue = cueText( index );
@@ -235,7 +233,7 @@ private:
 	std::vector< std::pair< std::string, std::string > > cues = std::vector< std::pair< std::string, std::string > >( CUE_COUNT );
 	std::string oscPort = "7000";
 	std::shared_ptr< trigit::Core > core;
-	std::string setPath, lastMessage;
+	std::string setPath;
 	bool armed = false, showTimecode = false;
 	FFGLShader shader;
 	FFGLScreenQuad quad;
