@@ -35,7 +35,7 @@ TRIGIT_VERSION=1.0 scripts/sign-and-notarize.sh
 
 ## Releasing from GitHub
 
-`.github/workflows/release.yml` runs `scripts/sign-and-notarize.sh` on a macOS runner whenever a tag starting with `v` is pushed. It then publishes a GitHub Release with `TrigIT.zip`, `TrigIT.zip.sha256`, `TrigIT-MA3-plugin.zip` (the grandMA3 plugin, built with the tag's version) and generated release notes. A second job builds the Windows preview and adds `TrigIT-Windows-preview.zip`; if it fails, the release stays up without it:
+`.github/workflows/release.yml` runs `scripts/sign-and-notarize.sh` on a macOS runner whenever a tag starting with `v` is pushed. It then publishes a GitHub Release with `TrigIT.zip`, `TrigIT.zip.sha256`, `TrigIT-MA3-plugin.zip` (the grandMA3 plugin, built with the tag's version), `TrigIT-Resolume-plugin-macOS.zip` (signed and notarized by `scripts/sign-resolume-plugin.sh`) and generated release notes. All of CI has to pass on the tag first. Two more jobs then add `TrigIT-Resolume-plugin-Windows.zip` (not signed) and `TrigIT-Windows-preview.zip`; if one fails, the release stays up without its file, and you can re-run that job:
 
 ```sh
 git tag v1.0.0 && git push origin v1.0.0

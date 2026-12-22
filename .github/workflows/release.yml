@@ -3,8 +3,9 @@ name: Release
 # Pushing a tag such as v1.0.0 or v0.9.0-beta.1 builds TrigIT, signs it with
 # the Developer ID, notarizes and staples it, and publishes a GitHub Release
 # with the zip and its SHA-256, and the grandMA3 plugin stamped with the tag's
-# version. Tags with a "-" are marked as pre-releases. The windows job then adds
-# the Windows preview. The secrets are listed in docs/release.md.
+# version, and the Resolume plugin for the Mac. Tags with a "-" are marked as
+# pre-releases. The jobs after it add the Resolume plugin for Windows and the
+# Windows preview. The secrets are listed in docs/release.md.
 
 on:
   push:
@@ -99,6 +100,12 @@ jobs:
           xcrun stapler validate build/TrigIT.app
           (cd build && shasum -a 256 TrigIT.zip > TrigIT.zip.sha256)
 
+      - name: Build, sign, notarize and staple the Resolume plugin
+        run: |
+          VERSION="${TAG#v}"
+          TRIGIT_VERSION="${VERSION%%-*}" scripts/sign-resolume-plugin.sh
+          xcrun stapler validate build/TrigIT-Resolume/TrigIT.bundle
+
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,7 +113,32 @@ jobs:
           prerelease=()
           [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
           gh release create "$TAG" build/TrigIT.zip build/TrigIT.zip.sha256 build/TrigIT-MA3-plugin.zip \
+            build/TrigIT-Resolume-plugin-macOS.zip \
             --verify-tag --generate-notes --title "TrigIT ${TAG#v}" "${prerelease[@]}"
+
+  # The Resolume plugin for Windows, added to the release the job above made.
+  resolume-windows:
+    needs: release
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build and test the plugin
+        shell: bash
+        run: |
+          VERSION="${TAG#v}"
+          cmake -S ffgl-plugin -B build "-DTRIGIT_VERSION=${VERSION%%-*}"
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
+          cmake --install build --config Release --prefix TrigIT-Resolume
+      - name: Add it to the GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path TrigIT-Resolume -DestinationPath TrigIT-Resolume-plugin-Windows.zip
+          gh release upload $env:TAG TrigIT-Resolume-plugin-Windows.zip
 
   # The Windows preview, packaged as CI packages it, added to the release the
   # job above made. Like CI's windows job it may fail without failing the

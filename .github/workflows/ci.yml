@@ -52,6 +52,15 @@ jobs:
           key: macos-${{ steps.swift.outputs.version }}-${{ hashFiles('Package.swift') }}
       - run: swift build
       - run: swift test
+      # The app as a release builds it, opened, quit and killed as a person would.
+      - run: scripts/build-app.sh
+      - run: scripts/smoke-mac.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smoke-mac
+          path: build/smoke-mac.png
+          if-no-files-found: ignore
 
   # The grandMA3 plugin's pure-Lua core (ma3-plugin), on the Lua the MA3 runs.
   ma3-plugin:
@@ -85,19 +94,22 @@ jobs:
       - run: cmake -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      # The folder a release hands out.
+      - if: runner.os != 'Linux'
+        run: cmake --install build --config Release --prefix TrigIT-Resolume
       # Ad-hoc signed, so an Apple silicon Mac will load it.
       - if: runner.os == 'macOS'
-        run: codesign --force --sign - build/TrigIT.bundle && ditto -c -k --keepParent build/TrigIT.bundle TrigIT.bundle.zip
+        run: codesign --force --sign - TrigIT-Resolume/TrigIT.bundle && ditto -c -k --keepParent TrigIT-Resolume TrigIT-Resolume.zip
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: TrigIT-FFGL-macOS
-          path: ffgl-plugin/TrigIT.bundle.zip
+          path: ffgl-plugin/TrigIT-Resolume.zip
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: TrigIT-FFGL-Windows
-          path: ffgl-plugin/build/Release/TrigIT.dll
+          path: ffgl-plugin/TrigIT-Resolume
 
   # Keeps the core portable for the Windows version (#60), and builds the
   # Windows spike for testers (docs/windows-spike.md). Pushes to main and

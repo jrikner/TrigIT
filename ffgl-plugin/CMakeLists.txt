@@ -3,7 +3,8 @@
 #   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
 #   ctest --test-dir build -C Release --output-on-failure
 cmake_minimum_required(VERSION 3.20)
-project(TrigITFFGL VERSION 0.1.0 LANGUAGES C CXX)
+set(TRIGIT_VERSION 0.1.0 CACHE STRING "Digits only; a release passes its tag's")
+project(TrigITFFGL VERSION ${TRIGIT_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +64,8 @@ if (APPLE OR WIN32)
     add_library(TrigIT MODULE plugin/TrigITFFGL.cpp ${ffgl_SOURCE_DIR}/source/lib/FFGLSDK.cpp)
     target_include_directories(TrigIT PRIVATE ${ffgl_SOURCE_DIR}/source/lib)
     target_link_libraries(TrigIT PRIVATE trigit-core)
+    target_compile_definitions(TrigIT PRIVATE
+        TRIGIT_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} TRIGIT_VERSION_MINOR=${PROJECT_VERSION_MINOR})
     if (APPLE)
         target_compile_definitions(TrigIT PRIVATE GL_SILENCE_DEPRECATION)
         target_link_libraries(TrigIT PRIVATE "-framework OpenGL")
@@ -80,4 +83,22 @@ if (APPLE OR WIN32)
         target_include_directories(TrigIT PRIVATE ${GLEW}/include)
         target_link_libraries(TrigIT PRIVATE ${GLEW}/lib/Release/x64/glew32s.lib opengl32)
     endif()
+
+    # cmake --install puts together the folder a release hands out: the plugin,
+    # its guide, and the licences of the code compiled into it (see NOTICE).
+    file(READ ${lua_SOURCE_DIR}/lua.h LUA_LICENSE)
+    string(FIND "${LUA_LICENSE}" "* Copyright (C)" START) # it ends the file
+    if (START EQUAL -1)
+        message(FATAL_ERROR "No licence text found in lua.h")
+    endif()
+    string(SUBSTRING "${LUA_LICENSE}" ${START} -1 LUA_LICENSE)
+    string(REGEX REPLACE "\n\\*\\*\\*.*" "" LUA_LICENSE "${LUA_LICENSE}")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/licenses/Lua.txt "${LUA_LICENSE}\n")
+    configure_file(${ffgl_SOURCE_DIR}/LICENSE.md ${CMAKE_CURRENT_BINARY_DIR}/licenses/FFGL.txt COPYONLY)
+    if (WIN32)
+        configure_file(${GLEW}/LICENSE.txt ${CMAKE_CURRENT_BINARY_DIR}/licenses/GLEW.txt COPYONLY)
+    endif()
+    install(TARGETS TrigIT LIBRARY DESTINATION . RUNTIME DESTINATION .)
+    install(FILES README.md ../LICENSE ../NOTICE DESTINATION .)
+    install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/licenses DESTINATION .)
 endif()

@@ -17,10 +17,9 @@ A Set with other Actions still loads; they are skipped, and Resolume's log says 
 
 ## Install
 
-1. Get the plugin. Until a release carries it, CI builds it: run the **CI** workflow on GitHub (Actions > CI > Run workflow) and download `TrigIT-FFGL-macOS` or `TrigIT-FFGL-Windows` from the run. Or build it, below.
+1. Download `TrigIT-Resolume-plugin-macOS.zip` or `TrigIT-Resolume-plugin-Windows.zip` from the [Releases page](https://github.com/jrikner/TrigIT/releases) and unpack it. Or build it, below.
 2. Copy `TrigIT.bundle` (Mac) or `TrigIT.dll` (Windows) to Resolume's extra effects folder: `Documents/Resolume Arena/Extra Effects`.
-3. On a Mac, a downloaded plugin is quarantined. Clear it once in Terminal: `xattr -dr com.apple.quarantine ~/Documents/Resolume\ Arena/Extra\ Effects/TrigIT.bundle`
-4. Restart Resolume. **TrigIT** is in the Effects list.
+3. Restart Resolume. **TrigIT** is in the Effects list.
 
 ## Use
 
@@ -48,6 +47,8 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+A plugin downloaded from a CI run isn't notarized. On a Mac, clear its quarantine once: `xattr -dr com.apple.quarantine ~/Documents/Resolume\ Arena/Extra\ Effects/TrigIT.bundle`
 
 The plugin is `build/TrigIT.bundle` or `build/Release/TrigIT.dll`. On Linux only the engine core and its test build: FFGL has no Linux host.
 
