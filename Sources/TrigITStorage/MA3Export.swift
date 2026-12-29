@@ -130,6 +130,11 @@ public enum MA3Export {
                 var first = song.start
                 if rate.isDropFrame, first.seconds == 0, first.frames < 2, first.minutes % 10 != 0 {
                     first = Timecode(hours: first.hours, minutes: first.minutes, seconds: 0, frames: 2)!
+                    // No real frame at all: timecode never enters it, so the app never fires it.
+                    guard first <= song.end else {
+                        warn("skipped: \(song.start) to \(song.end) doesn't exist in drop-frame timecode")
+                        continue
+                    }
                     warn("\(song.start) doesn't exist in drop-frame timecode; starts at \(first)")
                 }
                 for (phase, time, actions) in [("start", first, song.startActions),
