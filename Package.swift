@@ -9,6 +9,7 @@ var products: [Product] = [
     .library(name: "TrigITEngine", targets: ["TrigITEngine"]),
     .library(name: "TrigITProtocols", targets: ["TrigITProtocols"]),
     .library(name: "TrigITStorage", targets: ["TrigITStorage"]),
+    .executable(name: "MakeTestKit", targets: ["MakeTestKit"]),
 ]
 
 var targets: [Target] = [
@@ -31,6 +32,11 @@ var targets: [Target] = [
     // the engine loop and the timing report. Built everywhere so its tests run everywhere.
     .target(name: "TrigITSpike", dependencies: ["TrigITEngine", "TrigITProtocols"]),
     .testTarget(name: "TrigITSpikeTests", dependencies: ["TrigITSpike", "TrigITStorage"]),
+    // The kit for testing on real gear: a Set, LTC recordings and a page that
+    // checks the exported Fire Log. `swift run MakeTestKit` writes it.
+    .target(name: "TrigITTestKit", dependencies: ["TrigITEngine", "TrigITProtocols", "TrigITStorage"]),
+    .executableTarget(name: "MakeTestKit", dependencies: ["TrigITTestKit"]),
+    .testTarget(name: "TrigITTestKitTests", dependencies: ["TrigITTestKit"]),
 ]
 
 #if os(macOS)
