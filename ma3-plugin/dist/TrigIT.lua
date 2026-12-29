@@ -346,9 +346,17 @@ local function build(songs, destinations, frameRate, warnings)
             local first = song.start
             if frameRate == "29.97 DF" and first:match(":00:0[01]$") and tonumber(first:sub(4, 5)) % 10 ~= 0 then
                 first = first:sub(1, -3) .. "02"
-                warn(song.where, ("%s doesn't exist in drop-frame timecode; starts at %s"):format(song.start, first))
+                if first <= song["end"] then
+                    warn(song.where, ("%s doesn't exist in drop-frame timecode; starts at %s"):format(song.start, first))
+                end
             end
-            for _, phase in ipairs({ "start", "stop" }) do
+            local phases = { "start", "stop" }
+            if first > song["end"] then
+                -- No real frame at all: timecode never enters it, so the app never fires it.
+                phases = {}
+                warn(song.where, ("skipped: %s to %s doesn't exist in drop-frame timecode"):format(song.start, song["end"]))
+            end
+            for _, phase in ipairs(phases) do
                 local time = phase == "start" and first or nextFrame(song["end"], frameRate)
                 for _, action in ipairs(song[phase .. "Actions"]) do
                     local destination, transport = action.destination, TRANSPORT[action.type]

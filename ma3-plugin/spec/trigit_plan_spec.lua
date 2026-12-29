@@ -286,6 +286,25 @@ describe("moments shared by two Songs", function()
         assert.truthy(built.warnings[1]:find("doesn't exist in drop-frame", 1, true))
     end)
 
+    -- No timecode ever lands in such a Song, so the app never fires it.
+    it("skips a Song wholly on dropped frame numbers", function()
+        local function build(start, stop, rate)
+            local built = plan.fromCSV(("A,%s,%s,R,osc,/start,,start\n,,,R,osc,/stop,,stop\n"):format(start, stop), { frameRate = rate })
+            local phases = {}
+            for i, event in ipairs(built.events) do phases[i] = event.phase end
+            return phases, built.warnings
+        end
+        for _, span in ipairs({ { "01:01:00:00", "01:01:00:01" }, { "01:01:00:00", "01:01:00:00" }, { "01:01:00:01", "01:01:00:01" } }) do
+            local phases, warnings = build(span[1], span[2], "29.97 DF")
+            assert.same({}, phases)
+            assert.same({ ("line 1: skipped: %s to %s doesn't exist in drop-frame timecode"):format(span[1], span[2]) }, warnings)
+            assert.same({ "start", "stop" }, (build(span[1], span[2], "30")))
+        end
+        -- One real frame is enough, and every tenth minute drops none.
+        assert.same({ "start", "stop" }, (build("01:01:00:00", "01:01:00:02", "29.97 DF")))
+        assert.same({ "start", "stop" }, (build("01:10:00:00", "01:10:00:01", "29.97 DF")))
+    end)
+
     it("leaves Excel's byte order mark out of the first Song's name", function()
         assert.equal("Late", plan.fromCSV(csv:format("\u{FEFF}", "01:00:59:24"), { frameRate = "25" }).events[2].song)
     end)

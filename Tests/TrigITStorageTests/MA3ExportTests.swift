@@ -73,6 +73,28 @@ final class MA3ExportTests: XCTestCase {
         }
     }
 
+    /// No timecode ever lands in such a Song, so the app never fires it.
+    func testASongWhollyOnDroppedFrameNumbersIsSkipped() {
+        let osc = Destination(name: "R", host: "127.0.0.1", port: 7000)
+        func action(_ address: String) -> [Action] { [Action(destinationID: osc.id, message: .osc(OSCMessage(address: address, arguments: [])))] }
+        func cues(_ start: String, _ end: String, _ rate: FrameRate) -> (cues: [String], warnings: [String]) {
+            let set = ShowSet(songs: [Song(name: "A", start: Timecode(start)!, end: Timecode(end)!,
+                                           startActions: action("/start"), stopActions: action("/stop"))], destinations: [osc])
+            let result = MA3Export.cues(for: set, frameRate: rate, oscLines: ["R": 1])
+            return (result.cues.map(\.command), result.warnings)
+        }
+        let both = [#"SendOSC 1 "/start,""#, #"SendOSC 1 "/stop,""#]
+        for (start, end) in [("01:01:00:00", "01:01:00:01"), ("01:01:00:00", "01:01:00:00"), ("01:01:00:01", "01:01:00:01")] {
+            let result = cues(start, end, .fps2997DropFrame)
+            XCTAssertEqual(result.cues, [])
+            XCTAssertEqual(result.warnings, [#"Song "A": skipped: \#(start) to \#(end) doesn't exist in drop-frame timecode"#])
+            XCTAssertEqual(cues(start, end, .fps30).cues, both)
+        }
+        // One real frame is enough, and every tenth minute drops none.
+        XCTAssertEqual(cues("01:01:00:00", "01:01:00:02", .fps2997DropFrame).cues, both)
+        XCTAssertEqual(cues("01:10:00:00", "01:10:00:01", .fps2997DropFrame).cues, both)
+    }
+
     func testStopActionsFireAfterADropFrameMinute() {
         let osc = Destination(name: "R", host: "127.0.0.1", port: 7000)
         let set = ShowSet(songs: [
