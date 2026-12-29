@@ -17,6 +17,14 @@ The package has three parts:
 
 The protocols and the engine build and test on Linux too, and CI runs `swift test` on Linux and macOS for every PR. Keep them free of Apple-only frameworks.
 
+## Testing on real gear
+
+```sh
+swift run MakeTestKit
+```
+
+This writes `build/TrigIT test kit`: a Set, LTC recordings to play into TrigIT, and `START HERE.html`, which explains the test and checks the exported Fire Log. The recordings cover every frame rate, Stops, Jumps, clicks, Dropouts and small steps back. If you change a firing rule, change the expected results in `Sources/TrigITTestKit/TestKit.swift` too; `swift test` plays the recordings through the decoder and the engine and fails if they differ.
+
 ## Building on Windows
 
 Only the core and the Windows preview build on Windows (`TrigITApp` is macOS only). See [ADR 0002](docs/adr/0002-windows-spike.md) and [ADR 0004](docs/adr/0004-windows-browser-ui.md) for how it's put together.
